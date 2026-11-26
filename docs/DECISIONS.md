@@ -14,7 +14,7 @@ There have been seven passes:
 
 No person has played the fifth or the sixth pass yet, and the owner has not yet said how the fourth feels to play. The vertical brief says to start only once the owner has played the fifth pass; the owner asked for steps A and B anyway. The rules were checked with scripted players (`npm run bot`, see section 8) and by driving the page in a headless browser.
 
-The seventh pass is on the branch `agent/prettier-monkey`. `main` holds the sixth pass until the owner has tried this one.
+All seven passes are on `main`. The owner asked for the seventh to be merged on 2026-11-26, the day it was built.
 
 ## Why the core was rebuilt
 
