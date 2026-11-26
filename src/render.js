@@ -880,7 +880,10 @@ export function createRenderer(canvas, assets) {
       // a prompt about a vine hangs under that vine instead.
       const px = u * (ui.hintAt ? 0.4 : 0.5);
       const at = ui.hintAt || { x: vis.c.x, y: vis.c.y - 1.9 };
-      const x = clamp(sx(at.x), px * 3, W - px * 3);
+      // Kept whole on the screen, however long the words are.
+      ctx.font = `800 ${px}px ${FONT}`;
+      const half = ctx.measureText(ui.hint).width / 2 + px * 0.4;
+      const x = clamp(sx(at.x), Math.min(half, W / 2), Math.max(W - half, W / 2));
       const y = Math.max(by + bh + px, sy(at.y));
       text(ui.hint, x, y, px, ui.hintColor || COL.text);
     }
