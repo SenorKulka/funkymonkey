@@ -45,6 +45,14 @@ function saveMeta() {
   }
 }
 
+// Offline play for the installed game. Only on the real site: on localhost a
+// cached copy would hide the edit just made, and a plain-http address on the
+// Wi-Fi cannot run a service worker at all.
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+if ('serviceWorker' in navigator && window.isSecureContext && !local) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
 // A handle for the browser console and for scripted play-throughs.
 window.funky = { game, params, meta, candidate: () => candidate(game), reaches: () => reachesNext(game) };
 

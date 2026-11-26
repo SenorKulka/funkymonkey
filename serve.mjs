@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = Number(process.env.PORT) || 5173;
-const served = ['index.html', 'manifest.webmanifest', 'favicon.svg', 'src', 'assets'];
+// Keep in step with funkymonkey_served_paths in the homelab Ansible repository, which serves the live site.
+const served = ['index.html', 'manifest.webmanifest', 'favicon.svg', 'sw.js', 'src', 'assets'];
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json',

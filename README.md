@@ -20,6 +20,14 @@ The game is always landscape. On a phone held upright, or locked to portrait, th
 
 The gear button opens the tuning panel: every number in the game on a slider, kept on the device. Between runs, the ✦ button at the top left opens the jar: the fireflies caught so far, the mission in hand, and the limb colours they buy.
 
+## Play it
+
+The live game is at <https://funkymonkey.bushi.wtf>. Whatever is on `main` is what it serves: crustypad checks `main` every five minutes and switches to the new version in one step (set up in the homelab Ansible repository). Only `index.html`, `manifest.webmanifest`, `favicon.svg`, `sw.js`, `src/` and `assets/` are served, the same list as in `serve.mjs`; a new top-level file needs adding in both places.
+
+It installs as an app: on an iPhone, Share → Add to Home Screen; on Android, the browser's Install prompt. `sw.js` keeps a copy of the game so the installed app starts with no connection; when online it always fetches the newest version first. It runs only on the live site, never on `localhost` or a Wi-Fi address.
+
+Scores and the firefly jar live in the browser's storage for that one address, so they don't carry over from the Wi-Fi test address, and on an iPhone the home-screen app keeps its own, separate from Safari.
+
 ## Where things are
 
 - `docs/BRIEF.md`: the brief for the next round of work.
