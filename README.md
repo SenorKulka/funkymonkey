@@ -40,4 +40,4 @@ Scores and the firefly jar live in the browser's storage for that one address, s
 - `favicon.svg`: the logo, drawn by hand in the game's colours. It is the browser-tab icon, and sits in the root so T3 Code shows it for the project; `assets/favicon-32.png` is the same picture for browsers that take no SVG icon.
 - `src/sim.js`: all the rules, no browser code.
 - `src/meta.js`: what lasts between runs (the firefly jar, missions, limb colours), no browser code.
-- `src/render.js`, `src/sfx.js`, `src/tune.js`, `src/main.js`: drawing, sound, sliders, and the page.
+- `src/render.js`, `src/monkey.js`, `src/sfx.js`, `src/tune.js`, `src/main.js`: drawing, the monkey's pose and picture, sound, sliders, and the page.

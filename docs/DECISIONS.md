@@ -2,7 +2,7 @@
 
 Decisions made while building the prototype, each with its reason. This file describes the game as built. `docs/BRIEF.md` is the brief for the next round of work; the original design brief, now superseded, is `docs/archive/BRIEF-2026-11-25-first-build.md`. Every number here is on a slider behind the gear button, so "starting value" means just that.
 
-There have been six passes:
+There have been seven passes:
 
 1. **2026-11-25/26, first build.** Portrait, one kind of vine, a timed four-limb catch, score by distance.
 2. **2026-11-26, second pass,** after the owner played the first build. Landscape, varied vines, coloured vines, a flow speed-up. The owner's verdict: Benji Bananas is far more fun.
@@ -10,10 +10,11 @@ There have been six passes:
 4. **2026-11-26, fourth pass,** the rest of that plan: vines at different heights with a choice of route, a camera that pulls back with speed, and a reason to replay (missions, a firefly jar, colours to buy). The owner's verdict on seeing it: "this looks way better".
 5. **2026-11-26, fifth pass,** items 1 to 3 of `docs/BRIEF.md`: a kick off a foot grip, fireflies along the fast line, and a river that rises under a monkey that dawdles.
 6. **2026-11-26, sixth pass,** steps A and B of `docs/BRIEF-2-vertical.md`: a jungle with height and a camera that follows the monkey up (section 4b and section 6), and the two-vine stretch (section 2b). This file describes the game after it. Steps C (upper storeys) and D (tricks) are not built.
+7. **2026-11-26, seventh pass,** at the owner's request: a monkey with arms and legs that works the swing with its body, and a prettier jungle (the last part of section 6). Only the drawing changed: no rule, no number.
 
 No person has played the fifth or the sixth pass yet, and the owner has not yet said how the fourth feels to play. The vertical brief says to start only once the owner has played the fifth pass; the owner asked for steps A and B anyway. The rules were checked with scripted players (`npm run bot`, see section 8) and by driving the page in a headless browser.
 
-The sixth pass is on the branch `agent/tall-jungle-steps-a-b`. `main` holds the fifth pass until the owner has tried this one.
+The seventh pass is on the branch `agent/prettier-monkey`. `main` holds the sixth pass until the owner has tried this one.
 
 ## Why the core was rebuilt
 
@@ -235,13 +236,32 @@ Why colours and not power-ups: anything that changes the swing would have to be 
 - **Sound:** a creak as the vines take the speed up, a rising twang on the throw.
 - **It explains itself** until the player has made three throws: a line between two vines that hang close enough ("let go, then HOLD between", on a dozen pairs at most), HOLD! when it is on offer, and LET GO! while the vines throw the monkey back. The title screen has a line for it.
 
+### The monkey and the look of the jungle (seventh pass)
+
+The owner asked for arms in place of the four coloured dots, for a monkey that puts its body into the swing, and for a look at what else could be prettier.
+
+- **Arms and legs, with a hand or foot at the end of each.** Every limb has an elbow or a knee and a dark line round it. The hands and feet carry the two colours the jar buys, where the dots were. An open hand shows fingers; a hand or foot that holds a vine is a fist. The limb that would grab is still ringed, and drawn a little bigger.
+- **The hands and feet are still exactly where the rules have them.** In flight the four pass a vine in a row, so the body rides 0.3 BL above that row and each limb reaches down to its place in it. The near arm reaches out ahead and the far leg trails; the two in the middle are tucked.
+- **Hanging, the monkey works the swing with its whole body,** as a child does on a swing. Going forward it throws its legs ahead, and as the swing rises in front it reaches for the next vine with its free hand. At the back it arches, legs behind. On the way back it tucks its legs up. The free arm swings against the legs, as a runner's does. Held by a foot it hangs head-down and its arms do what the legs did.
+  - How far it throws itself follows the real swing: where the vine is and how fast it turns. A small swing moves the body a little, a full one a lot.
+  - It is drawn only. The body's middle stays within about 0.1 BL of where the rules have it, and the grip is where the vine is held.
+- **The head is smaller than it was** (0.33 BL from its middle to the edge of its fur, from 0.40), and sits a little forward of the neck while the monkey hangs. Before, the head hid the whole arm that held the vine, which is why only a dot showed.
+- **Its face says a little more:** a grin with a tongue in flight, wide eyes when falling fast, a blink now and then, and it is turned slightly the way the monkey is going.
+- **Fireflies glow.** Each has a soft light that breathes and a bright heart; a gold one twinkles. The glow is painted once and stamped, so it costs one small picture a firefly.
+- **Vines carry pointed leaves** in two greens that grow down and outwards, and end in a pair of leaves. The leaves of boughs and the leaves a grab shakes loose are the same shape.
+- **Light slants down through the canopy** in a few pale shafts far behind the vines. They drift by slowly.
+- **The river has a line of light along its edge** at rest (it was drawn only when rising), and **the monkey casts a shadow on the water** that tightens and darkens as it comes down, so its height can be read at a glance.
+- **The lower corners of the screen are a little darker.** That is a layer of the page (`#shade` in `index.html`), not of the canvas, because a full-screen picture drawn every frame was the one costly addition. It stays clear of the top, where the score and the jar are.
+- **Left out on purpose:** drifting specks of pollen in the light. They would look like fireflies, which are worth points.
+- **Cost.** Timed in a headless browser at a phone's pixel count (2532×1170), a frame takes within a tenth of what it took before. That browser draws without a graphics chip, so it says nothing certain about a phone: see the open questions.
+
 ## 7. Tech stack
 
 **Plain JavaScript modules and one HTML canvas. No build step, no dependencies.**
 
 - `src/sim.js` is the whole rule set with no browser code, so the same file runs in the page and under `node --test`.
 - `src/meta.js` holds what lasts between runs (jar, missions, colours), also with no browser code.
-- `src/render.js` only draws; `src/sfx.js` synthesises every sound; `src/tune.js` is the slider panel.
+- `src/render.js` only draws; `src/monkey.js` is the monkey's pose on a vine and its picture; `src/sfx.js` synthesises every sound; `src/tune.js` is the slider panel.
 - `serve.mjs` is a small static server that prints the address for a phone.
 
 ## 8. Scripted players
@@ -284,6 +304,13 @@ A run ends by finishing 120 vines, by a fall (it says which: `fell`, `snap` or `
 In the fifth pass the patient players were added to the 40-jungle table (they found the rotten-vine trap above), and the patient player was taught not to wait on a rotten vine: before that it died on them by its own stubbornness, which hid everything else.
 
 ## Open questions for the next playtest
+
+From the seventh pass (the look):
+
+- **Does it run as smoothly on the phone as before?** The new drawing could only be timed in a browser without a graphics chip. If it stutters, the shafts of light are the first thing to take out (`drawLight` in `src/render.js`).
+- **Can you still tell at a glance which limb will grab?** The hands and feet are smaller than the dots were. The ring is unchanged.
+- **Does the swinging body look like effort, or like flailing?** The amounts are at the top of `hangPose` in `src/monkey.js`.
+- **Does the shadow on the water help you judge a low flight?**
 
 From the sixth pass:
 

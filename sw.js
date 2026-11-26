@@ -19,6 +19,7 @@ const CORE = [
   'src/main.js',
   'src/sim.js',
   'src/render.js',
+  'src/monkey.js',
   'src/sfx.js',
   'src/tune.js',
   'src/meta.js',

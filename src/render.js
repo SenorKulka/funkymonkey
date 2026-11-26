@@ -1,4 +1,5 @@
 // Drawing only. Reads the game state from sim.js and never changes it.
+import { drawMonkey as paintMonkey, hangPose } from './monkey.js';
 import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, stretchGrip } from './sim.js';
 
 const COL = {
@@ -21,8 +22,8 @@ const COL = {
   boughLit: '#57452a',
 };
 const VINE = {
-  plain: { core: COL.vine, edge: COL.vineEdge, leaf: '#7fd43c' },
-  rotten: { core: '#b08a52', edge: '#3a2912', leaf: '#8a7a3c' },
+  plain: { core: COL.vine, edge: COL.vineEdge, leaf: '#6cc437', leafLit: '#9be552' },
+  rotten: { core: '#b08a52', edge: '#3a2912', leaf: '#8a7a3c', leafLit: '#a08c44' },
 };
 const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif';
 const CAM_LEAD = 0.24; // the held vine sits this share of the screen from the left edge
@@ -55,6 +56,7 @@ const LEAF_UP = 2.25; // and its top edge sits this far above the layer's line, 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const limbColor = (i) => (i < 2 ? COL.hand : COL.foot);
+const FLIGHT_LIFT = 0.3; // in flight the body rides this far above the row of hands and feet (BL)
 /** A fixed pseudo-random number in 0..1 for a whole number: the scenery never flickers. */
 const hash = (n) => {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
@@ -84,7 +86,6 @@ export function createRenderer(canvas, assets) {
   let camVy = 0; // the monkey's vertical speed as the camera sees it: smoothed (BL/s)
   let camV = 0; // camera speed in BL/s, smoothed: drives the speed streaks
   let shake = 0;
-  let headLift = 0;
   let safe = { l: 0, r: 0, t: 0, b: 0 }; // screen edges to keep words clear of (notch, home bar)
   const vineSwing = new Map(); // vine id -> { a, w }: the swing left in a vine after the monkey goes
   let parts = [];
@@ -96,7 +97,40 @@ export function createRenderer(canvas, assets) {
   // The drawn monkey is the pose the rules give plus an offset that fades, so
   // a change of pose (catch, flip, let go) eases in without the drawn limbs
   // lagging behind the real ones.
-  const vis = { key: '', c: { x: 0, y: 0 }, ang: 0, head: 0, limbs: [0, 1, 2, 3].map(() => ({ x: 0, y: 0 })), off: null };
+  const vis = { key: '', c: { x: 0, y: 0 }, ang: 0, head: 0, bend: 0, lift: 0, limbs: [0, 1, 2, 3].map(() => ({ x: 0, y: 0 })), off: null };
+
+  /** A pointed leaf at a screen point: `l` long from tip to tip, `w` across, lying along `a`. Fills with the colour already set. */
+  function leaf(x, y, l, w, a) {
+    const cx = Math.cos(a) * l * 0.5;
+    const cy = Math.sin(a) * l * 0.5;
+    const nx = -Math.sin(a) * w;
+    const ny = Math.cos(a) * w;
+    ctx.beginPath();
+    ctx.moveTo(x - cx, y - cy);
+    ctx.quadraticCurveTo(x + nx, y + ny, x + cx, y + cy);
+    ctx.quadraticCurveTo(x - nx, y - ny, x - cx, y - cy);
+    ctx.fill();
+  }
+
+  // Soft round lights, each painted once and then stamped: a firefly's glow costs one picture, not a gradient a frame.
+  const glows = new Map();
+  function glow(color) {
+    let g = glows.get(color);
+    if (!g) {
+      g = document.createElement('canvas');
+      g.width = g.height = 64;
+      const c = g.getContext('2d');
+      const grad = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, color);
+      grad.addColorStop(0.25, color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = 0.9;
+      c.fillStyle = grad;
+      c.fillRect(0, 0, 64, 64);
+      glows.set(color, g);
+    }
+    return g;
+  }
 
   function layout(riverY = 7.5) {
     baseS = Math.min(H / viewH, W / MIN_VIEW_W);
@@ -235,21 +269,8 @@ export function createRenderer(canvas, assets) {
   /** The pose the rules give right now: body centre, body angle (feet to head), head turn, four limb points. */
   function targetPose(s) {
     if (s.mode === 'vine') {
-      const g = gripPos(s);
-      const u = { x: Math.sin(s.theta), y: Math.cos(s.theta) };
-      const n = { x: Math.cos(s.theta), y: -Math.sin(s.theta) };
-      const inv = s.limb >= 2; // held by a foot: the monkey hangs head-down
-      const lag = clamp(-s.omega * 0.14, -0.4, 0.4);
-      const at = (along, side) => ({ x: g.x + u.x * along + n.x * side, y: g.y + u.y * along + n.y * side });
-      const limbs = [];
-      const other = inv ? 5 - s.limb : 1 - s.limb;
-      const freeA = inv ? 0 : 2;
-      limbs[s.limb] = g;
-      limbs[other] = at(0.34, 0.3);
-      limbs[freeA] = at(1.85, 0.24 + lag);
-      limbs[freeA + 1] = at(1.8, -0.24 + lag * 1.3);
-      const c = at(HANG, lag * 0.4);
-      return { key: `v${s.cur.id}:${s.catchT}`, c, ang: Math.atan2(inv ? u.y : -u.y, inv ? u.x : -u.x), head: inv ? Math.PI : s.theta * -0.3, limbs };
+      // Held by a hand the monkey hangs head up; by a foot, head down. Either way it works the swing with its body.
+      return { key: `v${s.cur.id}:${s.catchT}`, ...hangPose(gripPos(s), s.theta, s.omega, s.R, s.limb, HANG) };
     }
     if (s.mode === 'stretch') {
       // Spread between two vines: the hands on the one ahead, the feet on the one behind, the body slung between them.
@@ -267,6 +288,8 @@ export function createRenderer(canvas, assets) {
         ang: Math.atan2(gf.y - gb.y, gf.x - gb.x),
         head: s.facing * 0.4,
         limbs,
+        bend: -0.08,
+        lift: 0,
       };
     }
     const tilt = flightTilt(s);
@@ -274,8 +297,10 @@ export function createRenderer(canvas, assets) {
       key: 'f',
       c: { x: s.pos.x, y: s.pos.y },
       ang: Math.atan2(Math.sin(tilt), s.facing * Math.cos(tilt)),
-      head: s.facing * (0.55 + tilt * 0.5),
+      head: s.facing * (0.35 + tilt * 0.6),
       limbs: flightLimbs(s),
+      bend: 0.05,
+      lift: FLIGHT_LIFT,
     };
   }
 
@@ -288,6 +313,8 @@ export function createRenderer(canvas, assets) {
             c: { x: vis.c.x - tp.c.x, y: vis.c.y - tp.c.y },
             ang: wrapAngle(vis.ang - tp.ang),
             head: wrapAngle(vis.head - tp.head),
+            bend: vis.bend - tp.bend,
+            lift: vis.lift - tp.lift,
             limbs: vis.limbs.map((l, i) => ({ x: l.x - tp.limbs[i].x, y: l.y - tp.limbs[i].y })),
           };
       vis.key = tp.key;
@@ -295,12 +322,14 @@ export function createRenderer(canvas, assets) {
     const o = vis.off;
     const k = o ? Math.exp(-dt * (s.mode === 'flight' ? 22 : 13)) : 0;
     if (o) {
-      o.c.x *= k; o.c.y *= k; o.ang *= k; o.head *= k;
+      o.c.x *= k; o.c.y *= k; o.ang *= k; o.head *= k; o.bend *= k; o.lift *= k;
       for (const l of o.limbs) { l.x *= k; l.y *= k; }
     }
     vis.c = { x: tp.c.x + (o ? o.c.x : 0), y: tp.c.y + (o ? o.c.y : 0) };
     vis.ang = tp.ang + (o ? o.ang : 0);
     vis.head = tp.head + (o ? o.head : 0);
+    vis.bend = tp.bend + (o ? o.bend : 0);
+    vis.lift = tp.lift + (o ? o.lift : 0);
     vis.limbs = tp.limbs.map((l, i) => ({ x: l.x + (o ? o.limbs[i].x : 0), y: l.y + (o ? o.limbs[i].y : 0) }));
     if (flip > 0 && s.mode === 'flight') {
       // One full turn about the middle of the body, eased in and out. Drawn only: the rules never see it.
@@ -377,6 +406,31 @@ export function createRenderer(canvas, assets) {
         ctx.arc(x + (j - 1) * w * 1.1, by + hash(i + j * 5) * 0.4 * S, w * (0.9 + hash(i * 5 + j) * 0.6), 0, 7);
         ctx.fill();
       }
+    }
+  }
+
+  /** Shafts of light slanting down through the leaves, far behind the vines. They drift by slowly and breathe a little. */
+  function drawLight() {
+    const depth = 0.3;
+    const step = 6.5 * S;
+    const shift = camX * S * depth;
+    const reach = H * 0.86;
+    const slant = 2.6 * S;
+    for (let i = Math.floor(shift / step) - 1; i * step - shift < W + step; i++) {
+      const x = i * step - shift + hash(i * 19 + 4) * step * 0.6;
+      const w = (0.7 + hash(i * 23 + 2) * 1.1) * S;
+      const a = 0.1 + 0.07 * hash(i * 29 + 6) + 0.035 * Math.sin(time * 0.5 + i * 2.4);
+      const g = ctx.createLinearGradient(0, 0, 0, reach);
+      g.addColorStop(0, `rgba(214, 255, 196, ${a})`);
+      g.addColorStop(0.55, `rgba(190, 255, 214, ${a * 0.55})`);
+      g.addColorStop(1, 'rgba(190, 255, 214, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + w, 0);
+      ctx.lineTo(x + w * 1.7 + slant, reach);
+      ctx.lineTo(x + slant - w * 0.2, reach);
+      ctx.fill();
     }
   }
 
@@ -483,14 +537,15 @@ export function createRenderer(canvas, assets) {
     const marks = Math.max(2, Math.round(len / 0.72));
     const n = vine.kind === 'rotten' ? Math.ceil(marks / 2) : marks;
     const lean = held ? hold.lean : ang;
-    ctx.fillStyle = c.leaf;
+    // Each leaf grows out of the vine and points down it; the ones on a held vine shiver with the swing.
+    const spread = vine.kind === 'rotten' ? 0.35 : 0.9;
     for (let i = 1; i <= n; i++) {
       const f = i / (n + 0.6) + (vine.id % 3) * 0.02;
       const sd = (i + vine.id) % 2 ? 1 : -1;
-      const p = at(f * run, sd * 0.13);
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y, 0.13 * S, 0.06 * S, sd * (vine.kind === 'rotten' ? 1.2 : 0.6) + lean, 0, Math.PI * 2);
-      ctx.fill();
+      const big = 0.85 + 0.4 * hash(vine.id * 7 + i);
+      const p = at(f * run, sd * 0.15 * big);
+      ctx.fillStyle = i % 3 ? c.leaf : c.leafLit;
+      leaf(p.x, p.y, 0.3 * big * S, 0.085 * big * S, Math.PI / 2 - lean - sd * spread);
     }
     const x1 = sx(tip.x);
     const y1 = sy(tip.y);
@@ -502,8 +557,15 @@ export function createRenderer(canvas, assets) {
       }
       return;
     }
+    // The tip ends in a pair of leaves.
+    const hang = held ? hold.slack : ang;
+    for (const sd of [-1, 1]) {
+      ctx.fillStyle = sd < 0 ? c.leaf : c.leafLit;
+      const a = Math.PI / 2 - hang + sd * 0.5;
+      leaf(x1 + Math.cos(a) * 0.13 * S, y1 + Math.sin(a) * 0.13 * S, 0.3 * S, 0.09 * S, a);
+    }
     ctx.fillStyle = c.edge;
-    ctx.beginPath(); ctx.arc(x1, y1, 0.1 * S, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x1, y1, 0.07 * S, 0, Math.PI * 2); ctx.fill();
   }
 
   /** A bough drooping out of a leaf layer, for a vine that hangs from lower down than the layer itself. `layer`: that layer's y. */
@@ -534,9 +596,7 @@ export function createRenderer(canvas, assets) {
       const by = (1 - t) * (1 - t) * top + 2 * t * (1 - t) * (low * 2 - top) + t * t * top;
       const up = i % 2 ? -1 : 1;
       ctx.fillStyle = i % 3 ? '#1f6a44' : '#2c8a4e';
-      ctx.beginPath();
-      ctx.ellipse(bx, by - up * 0.18 * S, 0.3 * S, 0.13 * S, up * 0.5 + (t - 0.5), 0, 7);
-      ctx.fill();
+      leaf(bx, by - up * 0.18 * S, 0.7 * S, 0.2 * S, up * 0.5 + (t - 0.5));
     }
   }
 
@@ -546,41 +606,24 @@ export function createRenderer(canvas, assets) {
       const x = sx(f.x + Math.sin(time * 2.1 + f.x * 3) * 0.05);
       const y = sy(f.y + Math.sin(time * 3.3 + f.x * 5) * 0.07);
       const pulse = 0.5 + 0.5 * Math.sin(time * 5 + f.x * 2);
-      // A gold one is bigger and warmer.
+      // A soft light that breathes, with a bright spark at its heart. A gold one is bigger and warmer, and twinkles.
       const big = f.gold ? 1.45 : 1;
-      ctx.fillStyle = f.gold ? `rgba(255, 178, 28, ${0.22 + 0.16 * pulse})` : `rgba(255, 247, 168, ${0.16 + 0.12 * pulse})`;
-      ctx.beginPath(); ctx.arc(x, y, (0.26 + 0.06 * pulse) * big * S, 0, 7); ctx.fill();
+      const r = (0.42 + 0.1 * pulse) * big * S;
+      ctx.globalAlpha = 0.5 + 0.3 * pulse;
+      ctx.drawImage(glow(f.gold ? '#ffb21c' : '#fff7a8'), x - r, y - r, 2 * r, 2 * r);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = f.gold ? COL.gold : COL.fly;
       ctx.beginPath(); ctx.arc(x, y, 0.1 * big * S, 0, 7); ctx.fill();
+      ctx.fillStyle = f.gold ? '#fff3c4' : '#ffffff';
+      ctx.beginPath(); ctx.arc(x, y, 0.05 * big * S, 0, 7); ctx.fill();
       if (f.gold) {
-        ctx.fillStyle = '#fff3c4';
-        ctx.beginPath(); ctx.arc(x - 0.03 * S, y - 0.03 * S, 0.04 * S, 0, 7); ctx.fill();
+        const k = (0.2 + 0.1 * pulse) * S;
+        ctx.strokeStyle = 'rgba(255, 243, 196, 0.85)';
+        ctx.lineWidth = 0.03 * S;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x - k, y); ctx.lineTo(x + k, y); ctx.moveTo(x, y - k); ctx.lineTo(x, y + k); ctx.stroke();
       }
     }
-  }
-
-  function limbLine(from, to, color, bend) {
-    const mx = (from.x + to.x) / 2;
-    const my = (from.y + to.y) / 2;
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 0.15 * S;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx(from.x), sy(from.y));
-    ctx.quadraticCurveTo(sx(mx - dy * bend), sy(my + dx * bend), sx(to.x), sy(to.y));
-    ctx.stroke();
-  }
-
-  function limbDot(p, i, hot) {
-    ctx.fillStyle = limbColor(i);
-    ctx.strokeStyle = COL.ink;
-    ctx.lineWidth = 0.035 * S;
-    ctx.beginPath();
-    ctx.arc(sx(p.x), sy(p.y), (hot ? 0.24 : 0.19) * S, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
   }
 
   /** A ribbon behind the monkey that grows with its speed and warms with flow. */
@@ -606,70 +649,26 @@ export function createRenderer(canvas, assets) {
   }
 
   function drawMonkey(s) {
-    const A = { x: Math.cos(vis.ang), y: Math.sin(vis.ang) };
-    const c = vis.c;
-    const pt = (k) => ({ x: c.x + A.x * k, y: c.y + A.y * k });
-    const shoulder = pt(0.32);
-    const hip = pt(-0.36);
     // With the thumb up, show what would grab if it came down now: both ends of a stretch, if one is on offer, or else one limb.
     const two = s.mode === 'flight' && !s.held && !s.safe ? pairCandidate(s) : null;
     const cand = !two && s.mode === 'flight' && !s.held ? candidate(s) : null;
-    // A macaque's short stub of a tail.
-    const wag = Math.sin(time * 6) * 0.06;
-    const tb = pt(-0.52);
-    ctx.strokeStyle = COL.fur;
-    ctx.lineWidth = 0.13 * S;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx(tb.x), sy(tb.y));
-    ctx.lineTo(sx(tb.x - A.x * 0.12 - A.y * (0.2 + wag)), sy(tb.y - A.y * 0.12 + A.x * (0.2 + wag)));
-    ctx.stroke();
-    // Far-side limbs, body, near-side limbs.
-    limbLine(shoulder, vis.limbs[1], COL.furFar, 0.12);
-    limbLine(hip, vis.limbs[3], COL.furFar, -0.12);
-    ctx.strokeStyle = COL.fur;
-    ctx.lineWidth = 0.58 * S;
-    ctx.beginPath(); ctx.moveTo(sx(pt(-0.3).x), sy(pt(-0.3).y)); ctx.lineTo(sx(pt(0.26).x), sy(pt(0.26).y)); ctx.stroke();
-    ctx.strokeStyle = COL.belly;
-    ctx.lineWidth = 0.26 * S;
-    ctx.beginPath(); ctx.moveTo(sx(pt(-0.18).x), sy(pt(-0.18).y)); ctx.lineTo(sx(pt(0.1).x), sy(pt(0.1).y)); ctx.stroke();
-    limbLine(shoulder, vis.limbs[0], COL.fur, -0.1);
-    limbLine(hip, vis.limbs[2], COL.fur, 0.1);
-    // Head.
-    // In flight the head rides above the row of limbs, so it never hides one.
-    const up = Math.cos(vis.ang) >= 0 ? 1 : -1;
-    const h = { x: c.x + A.x * 0.6 + A.y * up * headLift, y: c.y + A.y * 0.6 - A.x * up * headLift };
-    ctx.save();
-    ctx.translate(sx(h.x), sy(h.y));
-    ctx.rotate(vis.head);
-    ctx.scale(S * 1.15, S * 1.15);
-    const scared = s.mode === 'flight' && s.vel.y > 9; // falling fast
-    const open = s.mode === 'flight' || s.mode === 'stretch' || scared;
-    // Small ears, a thick ruff of fur, then the bare rosy face with a brow and a short muzzle.
-    ctx.fillStyle = COL.face;
-    ctx.beginPath(); ctx.arc(-0.31, 0.03, 0.08, 0, 7); ctx.arc(0.31, 0.03, 0.08, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.furFar;
-    ctx.beginPath(); ctx.arc(0, 0, 0.35, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.fur;
-    ctx.beginPath(); ctx.arc(0, -0.02, 0.32, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.face;
-    ctx.beginPath(); ctx.ellipse(0, 0.03, 0.2, 0.19, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.muzzle;
-    ctx.beginPath(); ctx.ellipse(0, 0.14, 0.13, 0.1, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.fur;
-    ctx.beginPath(); ctx.ellipse(0, -0.12, 0.2, 0.07, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = COL.ink;
-    ctx.beginPath(); ctx.arc(-0.07, -0.02, scared ? 0.05 : 0.036, 0, 7); ctx.arc(0.07, -0.02, scared ? 0.05 : 0.036, 0, 7); ctx.fill();
-    ctx.beginPath(); ctx.arc(-0.025, 0.09, 0.012, 0, 7); ctx.arc(0.025, 0.09, 0.012, 0, 7); ctx.fill();
-    ctx.lineWidth = 0.028; ctx.strokeStyle = COL.ink; ctx.lineCap = 'round';
-    ctx.beginPath();
-    if (open) { ctx.ellipse(0, 0.17, 0.055, 0.04, 0, 0, 7); ctx.fill(); }
-    else { ctx.arc(0, 0.12, 0.07, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke(); }
-    ctx.restore();
-    // Limb dots last, so the four of them always read.
     const hold = s.mode === 'vine' ? s.limb : -1;
     const spread = s.mode === 'stretch' || !!two;
-    for (const i of [3, 1, 2, 0]) limbDot(vis.limbs[i], i, (cand && cand.limb === i) || hold === i || (spread && (i === 0 || i === 3)));
+    const scared = s.mode === 'flight' && s.vel.y > 9; // falling fast
+    ctx.save();
+    ctx.translate(sx(0), sy(0));
+    ctx.scale(S, S);
+    paintMonkey(ctx, {
+      pose: vis,
+      face: s.mode === 'vine' ? 1 : s.facing,
+      col: COL,
+      hot: [0, 1, 2, 3].map((i) => (cand && cand.limb === i) || hold === i || (spread && (i === 0 || i === 3))),
+      grip: [0, 1, 2, 3].map((i) => hold === i || s.mode === 'stretch'),
+      mood: scared ? 'scared' : s.mode === 'flight' || s.mode === 'stretch' ? 'glad' : 'calm',
+      blink: (time + 0.7) % 3.1 < 0.11,
+      wag: Math.sin(time * 6) * 0.3,
+    });
+    ctx.restore();
     const ring = (l, i) => {
       ctx.strokeStyle = limbColor(i);
       ctx.lineWidth = 0.05 * S;
@@ -724,14 +723,25 @@ export function createRenderer(canvas, assets) {
     for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, edge(x));
     ctx.lineTo(W, H);
     ctx.fill();
-    if (surge > 0.02) {
-      ctx.strokeStyle = `rgba(240, 255, 255, ${0.25 + 0.65 * surge})`;
-      ctx.lineWidth = (0.04 + 0.09 * surge) * S;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, edge(x));
-      ctx.stroke();
+    // The monkey's shadow on the water: darker and tighter the nearer it is, so its height can be read at a glance.
+    if (s.mode === 'vine' || s.mode === 'flight' || s.mode === 'stretch') {
+      const high = riverLevel(s) - vis.c.y;
+      const near = clamp(1 - high / 5.5, 0, 1);
+      if (near > 0.02) {
+        const x = sx(vis.c.x);
+        ctx.fillStyle = `rgba(3, 30, 44, ${0.34 * near})`;
+        ctx.beginPath();
+        ctx.ellipse(x, edge(x) + 0.16 * S, (1.05 - 0.45 * near) * S, (0.13 - 0.03 * near) * S, 0, 0, 7);
+        ctx.fill();
+      }
     }
+    // A line of light along the water's edge: thin while the river rests, thick and white while it rises.
+    ctx.strokeStyle = `rgba(226, 255, 255, ${0.3 + 0.6 * surge})`;
+    ctx.lineWidth = (0.03 + 0.1 * surge) * S;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, edge(x));
+    ctx.stroke();
     ctx.strokeStyle = 'rgba(217,251,255,0.35)';
     ctx.lineWidth = 0.04 * S;
     for (let row = 1; row <= 3; row++) {
@@ -929,7 +939,6 @@ export function createRenderer(canvas, assets) {
     if (s.mode === 'title') zoom = 1;
     layout(s.p.riverY);
     if (toast && (toast.t += dt) > 2.6) toast = null;
-    headLift += ((s.mode === 'flight' || s.mode === 'stretch' ? 0.3 : 0) - headLift) * (1 - Math.exp(-dt * 14));
     followUp(s, dt);
     // Camera: the held vine (or the flying monkey) sits a fixed distance from the left edge.
     const viewW = W / S;
@@ -965,6 +974,7 @@ export function createRenderer(canvas, assets) {
     if (shake > 0) ctx.translate((Math.random() - 0.5) * shake * 40, (Math.random() - 0.5) * shake * 40);
     drawBackdrop();
     drawTrunks(0.22, 5.5, 0.55, 'rgba(8, 44, 44, 0.5)');
+    drawLight();
     drawTrunks(0.5, 8.5, 0.95, 'rgba(4, 28, 30, 0.62)');
     if (s.bestDist > 0 && s.bestDist - camX > -1 && s.bestDist - camX < viewW + 1) {
       ctx.strokeStyle = 'rgba(255,210,63,0.55)';
@@ -1024,7 +1034,7 @@ export function createRenderer(canvas, assets) {
       ctx.translate(sx(p.x), sy(p.y));
       ctx.rotate(p.rot);
       ctx.beginPath();
-      if (p.kind === 'leaf') ctx.ellipse(0, 0, 0.16 * S, 0.07 * S, 0, 0, 7);
+      if (p.kind === 'leaf') { leaf(0, 0, 0.36 * S, 0.1 * S, 0); ctx.restore(); continue; }
       else if (p.kind === 'puff') ctx.arc(0, 0, (0.08 + 0.2 * (p.t / p.life)) * S, 0, 7);
       else ctx.arc(0, 0, 0.07 * S, 0, 7);
       ctx.fill();
