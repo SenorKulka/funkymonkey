@@ -1,0 +1,10 @@
+{
+  "name": "funkymonkey",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test",
+    "bot": "node tools/bot.mjs"
+  }
+}

@@ -1,0 +1,882 @@
+// Drawing only. Reads the game state from sim.js and never changes it.
+import { HANG, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, previewRelease, riverLevel } from './sim.js';
+
+const COL = {
+  // A Japanese macaque: grey-tan fur, a cream chest, a bare rosy face.
+  fur: '#bfa98c',
+  furFar: '#8f7b63',
+  belly: '#eadcc6',
+  face: '#ea5a70',
+  muzzle: '#f58f9b',
+  hand: '#ffd23f',
+  foot: '#3fe0ff',
+  toe: '#ff7a59',
+  vine: '#b6f23a',
+  vineEdge: '#3f6a12',
+  ink: '#06181a',
+  text: '#f4fff2',
+  fly: '#fff7a8',
+  gold: '#ffb21c',
+  bough: '#2e2414',
+  boughLit: '#57452a',
+};
+const VINE = {
+  plain: { core: COL.vine, edge: COL.vineEdge, leaf: '#7fd43c' },
+  rotten: { core: '#b08a52', edge: '#3a2912', leaf: '#8a7a3c' },
+};
+const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif';
+const CAM_LEAD = 0.24; // the held vine sits this share of the screen from the left edge
+const FLIP_TIME = 0.42; // seconds a somersault takes
+const MIN_VIEW_W = 14; // body lengths that must fit across, however narrow the window
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const limbColor = (i) => (i < 2 ? COL.hand : COL.foot);
+/** A fixed pseudo-random number in 0..1 for a whole number: the scenery never flickers. */
+const hash = (n) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+/** Pale yellow with no flow, hot orange at full flow. */
+const flowColor = (f) => `hsl(${58 - 38 * f}, 100%, ${72 - 14 * f}%)`;
+
+export function createRenderer(canvas, assets) {
+  const ctx = canvas.getContext('2d');
+  let W = 1;
+  let H = 1;
+  let S = 1; // pixels per body length, as drawn now
+  let anchorPx = 0; // screen y of the canopy line, y = 0
+  let baseS = 1; // pixels per body length with the camera all the way in
+  let riverPx = 0; // screen y of the resting river surface: it stays put while the camera pulls back
+  let lastRise = 0; // how far the river had risen at the last frame
+  let surge = 0; // 0 to 1: how hard the river is rising right now, eased. It roughens and whitens the water.
+  let zoom = 1; // 1 = all the way in; above 1 the camera has pulled back
+  let flip = 0; // seconds left of a somersault
+  let flipDir = 1;
+  let toast = null; // a finished mission, announced for a moment
+  let time = 0;
+  let viewH = 9.5; // body lengths from the top of the screen to the bottom
+  let camX = -4;
+  let camV = 0; // camera speed in BL/s, smoothed: drives the speed streaks
+  let shake = 0;
+  let headLift = 0;
+  let safe = { l: 0, r: 0, t: 0, b: 0 }; // screen edges to keep words clear of (notch, home bar)
+  const vineSwing = new Map(); // vine id -> { a, w }: the swing left in a vine after the monkey goes
+  let parts = [];
+  let labels = [];
+  let rings = [];
+  let trail = [];
+  let shownScore = 0;
+  let scorePop = 0;
+  // The drawn monkey is the pose the rules give plus an offset that fades, so
+  // a change of pose (catch, flip, let go) eases in without the drawn limbs
+  // lagging behind the real ones.
+  const vis = { key: '', c: { x: 0, y: 0 }, ang: 0, head: 0, limbs: [0, 1, 2, 3].map(() => ({ x: 0, y: 0 })), off: null };
+
+  function layout(riverY = 7.5) {
+    baseS = Math.min(H / viewH, W / MIN_VIEW_W);
+    const spare = H - viewH * baseS;
+    riverPx = 1.05 * baseS + spare * 0.4 + riverY * baseS;
+    S = baseS / zoom;
+    anchorPx = riverPx - riverY * S;
+  }
+
+  /** Sets the colours of the monkey's hands and feet. */
+  function setPalette(pal) {
+    COL.hand = pal.hand;
+    COL.foot = pal.foot;
+  }
+
+  function resize(insets) {
+    if (insets) safe = insets;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    W = canvas.clientWidth || 1;
+    H = canvas.clientHeight || 1;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout();
+  }
+
+  const sx = (x) => (x - camX) * S;
+  const sy = (y) => anchorPx + y * S;
+
+  function onEvent(e, s) {
+    if (e.type === 'start') {
+      camX = s.pos.x + 1 - CAM_LEAD * (W / S);
+      camV = 0;
+      parts = [];
+      labels = [];
+      rings = [];
+      trail = [];
+      shownScore = 0;
+      surge = 0;
+      zoom = 1;
+      flip = 0;
+      vineSwing.clear();
+    } else if (e.type === 'catch') {
+      const color = e.limb < 2 ? COL.hand : COL.foot;
+      if (e.points > 0 && e.mult > 1) labels.push({ x: e.x, y: e.y - 0.5, text: `+${e.points}`, color: flowColor(flow(s)), t: 0, life: 0.8, size: 0.42 });
+      rings.push({ x: e.x, y: e.y, t: 0, life: 0.3, color });
+      // The faster the grab, the more leaves it shakes loose.
+      burst(e.x, e.y, Math.round(clamp(e.speed, 3, 14)), ['#8fe04a', '#b6f23a', '#4fae5a'], 2 + e.speed * 0.35, 'leaf');
+      // A grab that fought the vine and lost its speed jolts.
+      if (e.kept < 0.75) shake = Math.max(shake, (1 - e.kept) * 0.3);
+    } else if (e.type === 'release') {
+      vineSwing.set(e.vineId, { a: e.theta, w: e.omega });
+      // Let go from a foot grip, the monkey turns a somersault on its way out.
+      if (s.limb >= 2 && Math.abs(s.vel.x) > 2) {
+        flip = FLIP_TIME;
+        flipDir = s.vel.x > 0 ? 1 : -1;
+      }
+    } else if (e.type === 'kick') {
+      // A puff where the feet pushed off, thrown back along the way out.
+      const v = Math.hypot(e.vx, e.vy) || 1;
+      for (let i = 0; i < 8; i++) {
+        const back = 1.5 + Math.random() * 3.5;
+        parts.push({
+          x: e.x, y: e.y, vx: (-e.vx / v) * back + (Math.random() - 0.5) * 2.4, vy: (-e.vy / v) * back + (Math.random() - 0.5) * 2.4,
+          t: 0, life: 0.28 + Math.random() * 0.22, color: i % 3 ? '#f4fff2' : COL.foot, kind: 'puff', rot: 0, spin: 0,
+        });
+      }
+      rings.push({ x: e.x, y: e.y, t: 0, life: 0.28, color: COL.foot });
+    } else if (e.type === 'mission') {
+      toast = { text: e.text, reward: e.reward, t: 0 };
+    } else if (e.type === 'fly') {
+      const color = e.gold ? COL.gold : COL.fly;
+      burst(e.x, e.y, e.gold ? 12 : 6, [color, '#ffffff'], e.gold ? 4.5 : 3, 'dot');
+      rings.push({ x: e.x, y: e.y, t: 0, life: e.gold ? 0.45 : 0.3, color });
+      if (e.gold) labels.push({ x: e.x, y: e.y - 0.4, text: `+${e.points}`, color, t: 0, life: 0.7, size: 0.4 });
+    } else if (e.type === 'snap') {
+      const x = e.x + e.len * 0.4 * Math.sin(e.theta);
+      const y = e.y + e.len * 0.4 * Math.cos(e.theta);
+      burst(x, y, 12, ['#b08a52', '#6b5230', '#d9c08a'], 4, 'leaf');
+      labels.push({ x, y: y - 0.5, text: 'SNAP!', color: COL.toe, t: 0, life: 0.9, size: 0.6 });
+      shake = 0.18;
+    } else if (e.type === 'skip') {
+      burst(e.x, e.y, 12, ['#d9fbff', '#7fd8e6', '#ffffff'], 5, 'drop');
+      rings.push({ x: e.x, y: e.y, t: 0, life: 0.5, color: '#d9fbff', flat: true });
+      labels.push({ x: e.x, y: e.y - 0.9, text: 'skip!', color: '#d9fbff', t: 0, life: 0.7, size: 0.5 });
+      shake = Math.max(shake, 0.1);
+    } else if (e.type === 'drag') {
+      // Spray thrown back from the dragging feet.
+      for (let i = 0; i < 2; i++) {
+        parts.push({ x: e.x, y: e.y, vx: -e.dir * (1 + Math.random() * 2.5), vy: -(2 + Math.random() * 3), t: 0, life: 0.35 + Math.random() * 0.2, color: '#d9fbff', kind: 'drop', rot: 0, spin: 0 });
+      }
+    } else if (e.type === 'splash') {
+      if (e.cause === 'swept') labels.push({ x: e.x, y: e.y - 1, text: 'swept away!', color: '#d9fbff', t: 0, life: 1.1, size: 0.55 });
+      burst(e.x, e.y, 26, ['#d9fbff', '#7fd8e6', '#ffffff'], 7, 'drop');
+      rings.push({ x: e.x, y: e.y, t: 0, life: 0.8, color: '#d9fbff', flat: true });
+      shake = 0.25;
+    }
+  }
+
+  function burst(x, y, n, colors, speed, kind) {
+    for (let i = 0; i < n; i++) {
+      const a = kind === 'drop' ? -Math.PI * (0.15 + 0.7 * Math.random()) : Math.random() * Math.PI * 2;
+      const v = speed * (0.4 + 0.6 * Math.random());
+      parts.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (kind === 'leaf' ? 1.5 : 0),
+        t: 0, life: 0.5 + Math.random() * 0.5, color: colors[i % colors.length], kind, rot: Math.random() * 6, spin: (Math.random() - 0.5) * 12,
+      });
+    }
+  }
+
+  /** The pose the rules give right now: body centre, body angle (feet to head), head turn, four limb points. */
+  function targetPose(s) {
+    if (s.mode === 'vine') {
+      const g = gripPos(s);
+      const u = { x: Math.sin(s.theta), y: Math.cos(s.theta) };
+      const n = { x: Math.cos(s.theta), y: -Math.sin(s.theta) };
+      const inv = s.limb >= 2; // held by a foot: the monkey hangs head-down
+      const lag = clamp(-s.omega * 0.14, -0.4, 0.4);
+      const at = (along, side) => ({ x: g.x + u.x * along + n.x * side, y: g.y + u.y * along + n.y * side });
+      const limbs = [];
+      const other = inv ? 5 - s.limb : 1 - s.limb;
+      const freeA = inv ? 0 : 2;
+      limbs[s.limb] = g;
+      limbs[other] = at(0.34, 0.3);
+      limbs[freeA] = at(1.85, 0.24 + lag);
+      limbs[freeA + 1] = at(1.8, -0.24 + lag * 1.3);
+      const c = at(HANG, lag * 0.4);
+      return { key: `v${s.cur.id}:${s.catchT}`, c, ang: Math.atan2(inv ? u.y : -u.y, inv ? u.x : -u.x), head: inv ? Math.PI : s.theta * -0.3, limbs };
+    }
+    const tilt = flightTilt(s);
+    return {
+      key: 'f',
+      c: { x: s.pos.x, y: s.pos.y },
+      ang: Math.atan2(Math.sin(tilt), s.facing * Math.cos(tilt)),
+      head: s.facing * (0.55 + tilt * 0.5),
+      limbs: flightLimbs(s),
+    };
+  }
+
+  function updateVis(s, dt) {
+    const tp = targetPose(s);
+    if (tp.key !== vis.key) {
+      vis.off = vis.key === '' || s.t < 0.05
+        ? null
+        : {
+            c: { x: vis.c.x - tp.c.x, y: vis.c.y - tp.c.y },
+            ang: wrapAngle(vis.ang - tp.ang),
+            head: wrapAngle(vis.head - tp.head),
+            limbs: vis.limbs.map((l, i) => ({ x: l.x - tp.limbs[i].x, y: l.y - tp.limbs[i].y })),
+          };
+      vis.key = tp.key;
+    }
+    const o = vis.off;
+    const k = o ? Math.exp(-dt * (s.mode === 'flight' ? 22 : 13)) : 0;
+    if (o) {
+      o.c.x *= k; o.c.y *= k; o.ang *= k; o.head *= k;
+      for (const l of o.limbs) { l.x *= k; l.y *= k; }
+    }
+    vis.c = { x: tp.c.x + (o ? o.c.x : 0), y: tp.c.y + (o ? o.c.y : 0) };
+    vis.ang = tp.ang + (o ? o.ang : 0);
+    vis.head = tp.head + (o ? o.head : 0);
+    vis.limbs = tp.limbs.map((l, i) => ({ x: l.x + (o ? o.limbs[i].x : 0), y: l.y + (o ? o.limbs[i].y : 0) }));
+    if (flip > 0 && s.mode === 'flight') {
+      // One full turn about the middle of the body, eased in and out. Drawn only: the rules never see it.
+      flip = Math.max(0, flip - dt);
+      const k = 1 - flip / FLIP_TIME;
+      const a = flipDir * 2 * Math.PI * (k * k * (3 - 2 * k));
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      vis.limbs = vis.limbs.map((l) => ({ x: vis.c.x + (l.x - vis.c.x) * ca - (l.y - vis.c.y) * sa, y: vis.c.y + (l.x - vis.c.x) * sa + (l.y - vis.c.y) * ca }));
+      vis.ang += a;
+      vis.head += a;
+    } else flip = 0;
+  }
+
+  /** Tiles an image sideways for ever, every other tile mirrored so the joins never show. */
+  function tile(img, shift, w, y, h, sy0 = 0, sh = img.height) {
+    const first = Math.floor(shift / w);
+    for (let i = first; i * w - shift < W; i++) {
+      const x = Math.round(i * w - shift);
+      if (i % 2 === 0) ctx.drawImage(img, 0, sy0, img.width, sh, x, y, w + 1, h);
+      else {
+        ctx.save();
+        ctx.translate(x + w, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, 0, sy0, img.width, sh, 0, y, w + 1, h);
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawBackdrop() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0b2b2e');
+    g.addColorStop(0.45, '#1c6a5c');
+    g.addColorStop(1, '#082023');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    const img = assets.bg;
+    if (img) {
+      // The picture is portrait; a wide screen shows the band through its middle.
+      const band = 0.6;
+      tile(img, camX * S * 0.06, Math.ceil((H * img.width) / (img.height * band)), 0, H, img.height * 0.14, img.height * band);
+    }
+  }
+
+  /** A row of tree trunks that slides by slower than the vines: the nearer the row, the faster. */
+  function drawTrunks(depth, spacing, width, color) {
+    const shift = camX * S * depth;
+    const step = spacing * S;
+    ctx.fillStyle = color;
+    for (let i = Math.floor(shift / step) - 1; i * step - shift < W + step; i++) {
+      const r = hash(i * 7 + depth * 100);
+      const x = i * step - shift + r * step * 0.6;
+      const w = width * S * (0.7 + 0.6 * hash(i * 13 + 1));
+      const lean = (hash(i * 3 + 2) - 0.5) * w * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.5 + lean, 0);
+      ctx.lineTo(x + w * 0.5 + lean, 0);
+      ctx.quadraticCurveTo(x + w * 0.4, H * 0.5, x + w * 0.75, H);
+      ctx.lineTo(x - w * 0.75, H);
+      ctx.quadraticCurveTo(x - w * 0.4, H * 0.5, x - w * 0.5 + lean, 0);
+      ctx.fill();
+      // A clump of undergrowth at its foot.
+      const by = H - 0.6 * S;
+      for (let j = 0; j < 3; j++) {
+        ctx.beginPath();
+        ctx.arc(x + (j - 1) * w * 1.1, by + hash(i + j * 5) * 0.4 * S, w * (0.9 + hash(i * 5 + j) * 0.6), 0, 7);
+        ctx.fill();
+      }
+    }
+  }
+
+  /** Big dark leaves along the bottom edge, nearer than the monkey: they rush past and sell the speed. */
+  function drawForeground() {
+    const depth = 1.6;
+    const shift = camX * S * depth;
+    const step = 7.5 * S;
+    ctx.fillStyle = 'rgba(2, 16, 18, 0.92)';
+    for (let i = Math.floor(shift / step) - 1; i * step - shift < W + step; i++) {
+      const x = i * step - shift + hash(i * 11) * step * 0.5;
+      const h = (0.9 + hash(i * 17 + 3) * 0.7) * S;
+      for (let j = -2; j <= 2; j++) {
+        const a = j * 0.42 + (hash(i + j * 9) - 0.5) * 0.2;
+        ctx.save();
+        ctx.translate(x, H + 0.15 * S);
+        ctx.rotate(a);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(0.28 * S, -h * 0.55, 0, -h);
+        ctx.quadraticCurveTo(-0.28 * S, -h * 0.55, 0, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawCanopy() {
+    const img = assets.canopy;
+    const bottom = anchorPx + 0.45 * S;
+    if (!img) {
+      ctx.fillStyle = '#062a22';
+      ctx.fillRect(0, 0, W, bottom - 0.3 * S);
+      return;
+    }
+    const h = bottom / 0.6; // the leaves fill about the top 60% of the strip
+    tile(img, camX * S, Math.ceil((h * img.width) / img.height), 0, h);
+  }
+
+  function drawVine(vine, ang, held, s) {
+    const c = VINE[vine.kind] || VINE.plain;
+    // A snapped vine keeps only a frayed stump.
+    const len = vine.broken ? vine.len * 0.38 : vine.len;
+    // A free vine hangs straight. A held one runs taut to the gripping limb, and the rest hangs slack below it.
+    let knee = null;
+    let tip;
+    if (held) {
+      const g = vis.limbs[s.limb];
+      const r = Math.min(len, Math.hypot(g.x - vine.x, g.y - vine.y));
+      const slack = clamp(s.theta * 0.35 - s.omega * 0.1, -1, 1);
+      knee = { x: g.x, y: g.y, r };
+      tip = { x: g.x + (len - r) * Math.sin(slack), y: g.y + (len - r) * Math.cos(slack) };
+    } else tip = { x: vine.x + len * Math.sin(ang), y: vine.y + len * Math.cos(ang) };
+    /** A screen point `d` along the vine from its anchor, `off` to one side. */
+    const at = (d, off = 0) => {
+      const below = knee && d > knee.r;
+      const a = below ? knee : { x: vine.x, y: vine.y };
+      const b = below || !knee ? tip : knee;
+      const span = below ? len - knee.r : knee ? knee.r : len;
+      const t = (below ? d - knee.r : d) / Math.max(1e-6, span);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const L = Math.hypot(dx, dy) || 1;
+      return { x: sx(a.x + dx * t + (dy / L) * off), y: sy(a.y + dy * t - (dx / L) * off) };
+    };
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(sx(vine.x), sy(vine.y) - (vine.y > 0 ? 0.08 : 0.6) * S);
+      if (knee) ctx.lineTo(sx(knee.x), sy(knee.y));
+      ctx.lineTo(sx(tip.x), sy(tip.y));
+      ctx.stroke();
+    };
+    // A held rotten vine warns before it goes: it flashes once the one swing back is spent.
+    const failing = held && vine.kind === 'rotten' && s.tops >= 1 && s.omega >= 0 && Math.sin(time * 26) > 0;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = c.edge;
+    ctx.lineWidth = 0.17 * S;
+    trace();
+    ctx.strokeStyle = failing ? COL.toe : held && vine.kind === 'plain' ? '#d6ff6e' : c.core;
+    ctx.lineWidth = 0.09 * S;
+    if (vine.kind === 'rotten') ctx.setLineDash([0.32 * S, 0.2 * S]);
+    trace();
+    ctx.setLineDash([]);
+    // Leaves, so a vine never reads as a bare line. A rotten vine has only a few, drooping.
+    const marks = Math.max(2, Math.round(len / 0.72));
+    const n = vine.kind === 'rotten' ? Math.ceil(marks / 2) : marks;
+    const lean = held ? s.theta : ang;
+    ctx.fillStyle = c.leaf;
+    for (let i = 1; i <= n; i++) {
+      const f = i / (n + 0.6) + (vine.id % 3) * 0.02;
+      const sd = (i + vine.id) % 2 ? 1 : -1;
+      const p = at(f * len, sd * 0.13);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 0.13 * S, 0.06 * S, sd * (vine.kind === 'rotten' ? 1.2 : 0.6) + lean, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const x1 = sx(tip.x);
+    const y1 = sy(tip.y);
+    if (vine.broken) {
+      ctx.strokeStyle = c.core;
+      ctx.lineWidth = 0.04 * S;
+      for (const k of [-0.5, 0, 0.5]) {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 + k * 0.3 * S, y1 + 0.22 * S); ctx.stroke();
+      }
+      return;
+    }
+    ctx.fillStyle = c.edge;
+    ctx.beginPath(); ctx.arc(x1, y1, 0.1 * S, 0, Math.PI * 2); ctx.fill();
+  }
+
+  /** A bough drooping out of the canopy, for a vine that hangs from lower down. */
+  function drawBough(vine) {
+    const half = (1.3 + vine.y * 0.55) * S;
+    const x = sx(vine.x);
+    const top = sy(-0.5);
+    const low = sy(vine.y);
+    const lean = (hash(vine.id * 3 + 1) - 0.5) * 0.6 * S;
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(x - half + lean, top);
+      // The curve is pulled below the anchor so that its lowest point sits on it.
+      ctx.quadraticCurveTo(x, low * 2 - top, x + half + lean, top);
+      ctx.stroke();
+    };
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = COL.bough;
+    ctx.lineWidth = 0.34 * S;
+    trace();
+    ctx.strokeStyle = COL.boughLit;
+    ctx.lineWidth = 0.14 * S;
+    trace();
+    // Leaves along it.
+    for (let i = 0; i < 6; i++) {
+      const t = 0.12 + 0.76 * (i / 5);
+      const bx = (1 - t) * (1 - t) * (x - half + lean) + 2 * t * (1 - t) * x + t * t * (x + half + lean);
+      const by = (1 - t) * (1 - t) * top + 2 * t * (1 - t) * (low * 2 - top) + t * t * top;
+      const up = i % 2 ? -1 : 1;
+      ctx.fillStyle = i % 3 ? '#1f6a44' : '#2c8a4e';
+      ctx.beginPath();
+      ctx.ellipse(bx, by - up * 0.18 * S, 0.3 * S, 0.13 * S, up * 0.5 + (t - 0.5), 0, 7);
+      ctx.fill();
+    }
+  }
+
+  function drawFlies(s) {
+    for (const f of s.flies) {
+      if (f.got || f.x - camX < -1 || f.x - camX > W / S + 1) continue;
+      const x = sx(f.x + Math.sin(time * 2.1 + f.x * 3) * 0.05);
+      const y = sy(f.y + Math.sin(time * 3.3 + f.x * 5) * 0.07);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 5 + f.x * 2);
+      // A gold one is bigger and warmer.
+      const big = f.gold ? 1.45 : 1;
+      ctx.fillStyle = f.gold ? `rgba(255, 178, 28, ${0.22 + 0.16 * pulse})` : `rgba(255, 247, 168, ${0.16 + 0.12 * pulse})`;
+      ctx.beginPath(); ctx.arc(x, y, (0.26 + 0.06 * pulse) * big * S, 0, 7); ctx.fill();
+      ctx.fillStyle = f.gold ? COL.gold : COL.fly;
+      ctx.beginPath(); ctx.arc(x, y, 0.1 * big * S, 0, 7); ctx.fill();
+      if (f.gold) {
+        ctx.fillStyle = '#fff3c4';
+        ctx.beginPath(); ctx.arc(x - 0.03 * S, y - 0.03 * S, 0.04 * S, 0, 7); ctx.fill();
+      }
+    }
+  }
+
+  function limbLine(from, to, color, bend) {
+    const mx = (from.x + to.x) / 2;
+    const my = (from.y + to.y) / 2;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.15 * S;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx(from.x), sy(from.y));
+    ctx.quadraticCurveTo(sx(mx - dy * bend), sy(my + dx * bend), sx(to.x), sy(to.y));
+    ctx.stroke();
+  }
+
+  function limbDot(p, i, hot) {
+    ctx.fillStyle = limbColor(i);
+    ctx.strokeStyle = COL.ink;
+    ctx.lineWidth = 0.035 * S;
+    ctx.beginPath();
+    ctx.arc(sx(p.x), sy(p.y), (hot ? 0.24 : 0.19) * S, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  /** A ribbon behind the monkey that grows with its speed and warms with flow. */
+  function drawTrail(s, dt) {
+    const speed = s.mode === 'vine' ? Math.abs(s.R * s.omega) : Math.hypot(s.vel.x, s.vel.y);
+    const f = flow(s);
+    const strength = clamp(f * 0.5 + (speed - 6) / 9, 0, 1);
+    trail.push({ x: vis.c.x, y: vis.c.y, t: 0 });
+    trail = trail.filter((p) => (p.t += dt) < 0.28);
+    if (strength <= 0.02 || trail.length < 3) return;
+    ctx.strokeStyle = flowColor(f);
+    ctx.lineCap = 'round';
+    for (let i = 1; i < trail.length; i++) {
+      const k = 1 - trail[i].t / 0.28;
+      ctx.globalAlpha = k * k * 0.45 * strength;
+      ctx.lineWidth = (0.08 + 0.3 * k) * S;
+      ctx.beginPath();
+      ctx.moveTo(sx(trail[i - 1].x), sy(trail[i - 1].y));
+      ctx.lineTo(sx(trail[i].x), sy(trail[i].y));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMonkey(s) {
+    const A = { x: Math.cos(vis.ang), y: Math.sin(vis.ang) };
+    const c = vis.c;
+    const pt = (k) => ({ x: c.x + A.x * k, y: c.y + A.y * k });
+    const shoulder = pt(0.32);
+    const hip = pt(-0.36);
+    // With the thumb up, show which limb would grab if it came down now.
+    const cand = s.mode === 'flight' && !s.held ? candidate(s) : null;
+    // A macaque's short stub of a tail.
+    const wag = Math.sin(time * 6) * 0.06;
+    const tb = pt(-0.52);
+    ctx.strokeStyle = COL.fur;
+    ctx.lineWidth = 0.13 * S;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx(tb.x), sy(tb.y));
+    ctx.lineTo(sx(tb.x - A.x * 0.12 - A.y * (0.2 + wag)), sy(tb.y - A.y * 0.12 + A.x * (0.2 + wag)));
+    ctx.stroke();
+    // Far-side limbs, body, near-side limbs.
+    limbLine(shoulder, vis.limbs[1], COL.furFar, 0.12);
+    limbLine(hip, vis.limbs[3], COL.furFar, -0.12);
+    ctx.strokeStyle = COL.fur;
+    ctx.lineWidth = 0.58 * S;
+    ctx.beginPath(); ctx.moveTo(sx(pt(-0.3).x), sy(pt(-0.3).y)); ctx.lineTo(sx(pt(0.26).x), sy(pt(0.26).y)); ctx.stroke();
+    ctx.strokeStyle = COL.belly;
+    ctx.lineWidth = 0.26 * S;
+    ctx.beginPath(); ctx.moveTo(sx(pt(-0.18).x), sy(pt(-0.18).y)); ctx.lineTo(sx(pt(0.1).x), sy(pt(0.1).y)); ctx.stroke();
+    limbLine(shoulder, vis.limbs[0], COL.fur, -0.1);
+    limbLine(hip, vis.limbs[2], COL.fur, 0.1);
+    // Head.
+    // In flight the head rides above the row of limbs, so it never hides one.
+    const up = Math.cos(vis.ang) >= 0 ? 1 : -1;
+    const h = { x: c.x + A.x * 0.6 + A.y * up * headLift, y: c.y + A.y * 0.6 - A.x * up * headLift };
+    ctx.save();
+    ctx.translate(sx(h.x), sy(h.y));
+    ctx.rotate(vis.head);
+    ctx.scale(S * 1.15, S * 1.15);
+    const scared = s.mode === 'flight' && s.vel.y > 9; // falling fast
+    const open = s.mode === 'flight' || scared;
+    // Small ears, a thick ruff of fur, then the bare rosy face with a brow and a short muzzle.
+    ctx.fillStyle = COL.face;
+    ctx.beginPath(); ctx.arc(-0.31, 0.03, 0.08, 0, 7); ctx.arc(0.31, 0.03, 0.08, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.furFar;
+    ctx.beginPath(); ctx.arc(0, 0, 0.35, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.fur;
+    ctx.beginPath(); ctx.arc(0, -0.02, 0.32, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.face;
+    ctx.beginPath(); ctx.ellipse(0, 0.03, 0.2, 0.19, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.muzzle;
+    ctx.beginPath(); ctx.ellipse(0, 0.14, 0.13, 0.1, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.fur;
+    ctx.beginPath(); ctx.ellipse(0, -0.12, 0.2, 0.07, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = COL.ink;
+    ctx.beginPath(); ctx.arc(-0.07, -0.02, scared ? 0.05 : 0.036, 0, 7); ctx.arc(0.07, -0.02, scared ? 0.05 : 0.036, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(-0.025, 0.09, 0.012, 0, 7); ctx.arc(0.025, 0.09, 0.012, 0, 7); ctx.fill();
+    ctx.lineWidth = 0.028; ctx.strokeStyle = COL.ink; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (open) { ctx.ellipse(0, 0.17, 0.055, 0.04, 0, 0, 7); ctx.fill(); }
+    else { ctx.arc(0, 0.12, 0.07, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke(); }
+    ctx.restore();
+    // Limb dots last, so the four of them always read.
+    const hold = s.mode === 'vine' ? s.limb : -1;
+    for (const i of [3, 1, 2, 0]) limbDot(vis.limbs[i], i, (cand && cand.limb === i) || hold === i);
+    if (cand) {
+      const l = vis.limbs[cand.limb];
+      ctx.strokeStyle = limbColor(cand.limb);
+      ctx.lineWidth = 0.05 * S;
+      ctx.beginPath(); ctx.arc(sx(l.x), sy(l.y), (0.36 + Math.sin(time * 30) * 0.03) * S, 0, 7); ctx.stroke();
+    }
+  }
+
+  function drawRiver(s) {
+    // The surface is wherever the rules say it is: it rises under a monkey that dawdles.
+    // Rising water is rougher and its edge is white, so the player sees it coming before it arrives.
+    const top = sy(riverLevel(s));
+    const rough = 1 + 2.2 * surge;
+    const quick = 1 + 1.5 * surge;
+    const edge = (x) => top + (Math.sin((x + camX * S) / (0.9 * S) + time * 1.6 * quick) * 0.07 + Math.sin((x + camX * S) / (0.37 * S) - time * 2.3 * quick) * 0.03) * rough * S;
+    const g = ctx.createLinearGradient(0, top, 0, H);
+    g.addColorStop(0, surge > 0.02 ? `hsl(186, 62%, ${44 + 16 * surge}%)` : '#2aa7b5');
+    g.addColorStop(0.4, '#136c80');
+    g.addColorStop(1, '#062a3a');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, edge(x));
+    ctx.lineTo(W, H);
+    ctx.fill();
+    if (surge > 0.02) {
+      ctx.strokeStyle = `rgba(240, 255, 255, ${0.25 + 0.65 * surge})`;
+      ctx.lineWidth = (0.04 + 0.09 * surge) * S;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, edge(x));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(217,251,255,0.35)';
+    ctx.lineWidth = 0.04 * S;
+    for (let row = 1; row <= 3; row++) {
+      const y = top + row * row * 0.14 * S + 0.1 * S;
+      const off = ((camX * S * (1 + row * 0.15) + time * 14 * row) % (3 * S) + 3 * S) % (3 * S);
+      for (let x = -off; x < W; x += 3 * S) {
+        ctx.beginPath(); ctx.moveTo(x + row * 0.4 * S, y); ctx.lineTo(x + (row * 0.4 + 0.7) * S, y); ctx.stroke();
+      }
+    }
+  }
+
+  /** Streaks of air across the screen once the jungle is going by fast. */
+  function drawSpeedLines() {
+    const a = clamp((Math.abs(camV) - 7) / 9, 0, 1);
+    if (a <= 0.01) return;
+    const len = clamp(Math.abs(camV) * 0.09, 0.6, 2.4) * S;
+    const span = W + len;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 12; i++) {
+      const y = anchorPx + (0.4 + hash(i * 5 + 1) * 7.2) * S;
+      const x = W - ((((camX * S * (1.8 + hash(i) * 1.2) + hash(i * 9) * span) % span) + span) % span);
+      ctx.globalAlpha = a * (0.1 + 0.16 * hash(i * 3));
+      ctx.lineWidth = (0.025 + 0.03 * hash(i * 7)) * S;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function text(str, x, y, px, color, align = 'center', weight = 800) {
+    ctx.font = `${weight} ${px}px ${FONT}`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(4,20,22,0.85)';
+    ctx.lineWidth = Math.max(3, px * 0.16);
+    ctx.strokeText(str, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(str, x, y);
+  }
+
+  function drawTitle(ui) {
+    ctx.fillStyle = 'rgba(4,22,24,0.78)';
+    ctx.fillRect(0, 0, W, H);
+    const left = safe.l;
+    const wide = W - safe.l - safe.r;
+    const u = Math.min(H, wide * 0.6); // the unit every size on this screen hangs from
+    const k = u * 0.46;
+    const ix = left + wide * 0.22;
+    const iy = H * 0.45;
+    if (assets.icon) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(ix - k / 2, iy - k / 2, k, k, k * 0.22);
+      ctx.clip();
+      ctx.drawImage(assets.icon, ix - k / 2, iy - k / 2, k, k);
+      ctx.restore();
+    }
+    const tx = left + wide * 0.42;
+    text('FUNKY MONKEY', tx, H * 0.2, u * 0.125, COL.text, 'left');
+    const rows = [
+      ['HOLD', 'to grab a vine and swing', COL.vine],
+      ['LET GO', 'to fly', COL.text],
+      ['grab early', 'for a long swing that builds speed', COL.hand],
+      ['grab late', 'for a quick flick and a kick of speed', COL.foot],
+      ['fast and flat', 'skips off the river', '#d9fbff'],
+    ];
+    const gapY = u * 0.092;
+    rows.forEach((r, i) => {
+      const y = H * 0.36 + i * gapY + (i >= 2 ? gapY * 0.35 : 0);
+      const px = u * (i >= 2 ? 0.046 : 0.056);
+      text(r[0], tx, y, px, r[2], 'left');
+      ctx.font = `800 ${px}px ${FONT}`;
+      text(r[1], tx + ctx.measureText(r[0]).width + px * 0.45, y, u * 0.044, COL.text, 'left', 600);
+    });
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 4);
+    text('touch to start', tx, H * 0.88, u * 0.07, COL.text, 'left');
+    ctx.globalAlpha = 1;
+    if (ui.mission) {
+      text('next mission', ix, iy + k / 2 + u * 0.075, u * 0.036, 'rgba(244,255,242,0.6)', 'center', 600);
+      text(ui.mission.text, ix, iy + k / 2 + u * 0.13, u * 0.042, COL.fly, 'center', 700);
+    }
+  }
+
+  /** The mission in hand, with how far this run has got: "Grab 5 vines in one run  3/5". */
+  function missionLine(m, x, y, px, align) {
+    text(`${m.text}   ${m.have}/${m.target}   ✦${m.reward}`, x, y, px, 'rgba(244,255,242,0.78)', align, 600);
+  }
+
+  function drawToast(u, y) {
+    if (!toast) return;
+    const k = toast.t / 2.6;
+    ctx.globalAlpha = k < 0.8 ? 1 : (1 - k) / 0.2;
+    const pop = 1 + Math.max(0, 0.15 - toast.t) * 2.5;
+    text(`✓ ${toast.text}   +${toast.reward} ✦`, W / 2, y, u * 0.38 * pop, COL.fly);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHud(s, ui, dt) {
+    if (s.mode === 'title') {
+      drawTitle(ui);
+      return;
+    }
+    const u = clamp(H * 0.11, 30, 68);
+    const top = safe.t + u * 0.62;
+    if (s.score !== shownScore) {
+      scorePop = s.score > shownScore ? 1 : 0;
+      shownScore = s.score;
+    }
+    scorePop = Math.max(0, scorePop - dt * 5);
+    const f = flow(s);
+    const m = multiplier(s);
+    if (s.mode === 'dead') {
+      const cy = H * 0.4;
+      text(`${s.score}`, W / 2, cy - u * 0.95, u * 1.25, COL.text);
+      if (s.score > 0 && s.score >= s.best) text('new best!', W / 2, cy, u * 0.5, COL.hand);
+      else text(`best ${s.best}`, W / 2, cy, u * 0.42, COL.text, 'center', 600);
+      ctx.globalAlpha = s.deadT > 0.25 ? 0.6 + 0.4 * Math.sin(time * 5) : 0.3;
+      text('touch to go again', W / 2, cy + u * 0.85, u * 0.55, COL.text);
+      ctx.globalAlpha = 1;
+      if (ui.mission) missionLine(ui.mission, W / 2, cy + u * 1.7, u * 0.34, 'center');
+      drawToast(u, cy + u * 2.3);
+      return;
+    }
+    text(`${s.score}`, W / 2, top, u * (1 + scorePop * 0.22), COL.text);
+    // Flow: the bar fills with each catch in a row, and the multiplier climbs with it.
+    const bw = u * 2.3;
+    const bh = Math.max(5, u * 0.13);
+    const bx = W / 2 - bw / 2;
+    const by = top + u * 0.62;
+    ctx.fillStyle = 'rgba(4,20,22,0.6)';
+    ctx.beginPath(); ctx.roundRect(bx - 2, by - 2, bw + 4, bh + 4, bh); ctx.fill();
+    if (f > 0) {
+      ctx.fillStyle = flowColor(f);
+      ctx.beginPath(); ctx.roundRect(bx, by, Math.max(bh, bw * f), bh, bh / 2); ctx.fill();
+    }
+    if (m > 1) text(`×${m}`, bx + bw + u * 0.2, by + bh / 2, u * 0.44, flowColor(f), 'left');
+    // Top left: the jar and the best score, then the mission in hand.
+    const lx = safe.l + u * 0.3;
+    text(`✦ ${ui.jar || 0}${s.best > 0 ? `   best ${s.best}` : ''}`, lx, top - u * 0.22, u * 0.3, 'rgba(244,255,242,0.8)', 'left', 600);
+    if (ui.mission) missionLine(ui.mission, lx, top + u * 0.2, u * 0.26, 'left');
+    drawToast(u, by + bh + u * 0.55);
+    if (ui.hint && (s.mode === 'vine' || s.mode === 'flight')) {
+      // Prompts ride above the monkey, where the player is already looking;
+      // a prompt about a vine hangs under that vine instead.
+      const px = u * (ui.hintAt ? 0.4 : 0.5);
+      const at = ui.hintAt || { x: vis.c.x, y: vis.c.y - 1.9 };
+      const x = clamp(sx(at.x), px * 3, W - px * 3);
+      const y = Math.max(by + bh + px, sy(at.y));
+      text(ui.hint, x, y, px, ui.hintColor || COL.text);
+    }
+  }
+
+  function draw(s, dt, ui) {
+    time += dt;
+    if (ui.view) viewH = ui.view;
+    // The camera pulls back as the jungle goes by faster, and eases in again when it slows.
+    const pull = 1 + (ui.pull || 0) * clamp((Math.abs(camV) - 6) / 7, 0, 1);
+    zoom += (pull - zoom) * (1 - Math.exp(-dt * 1.4));
+    if (s.mode === 'title') zoom = 1;
+    layout(s.p.riverY);
+    if (toast && (toast.t += dt) > 2.6) toast = null;
+    headLift += ((s.mode === 'flight' ? 0.3 : 0) - headLift) * (1 - Math.exp(-dt * 14));
+    // Camera: the held vine (or the flying monkey) sits a fixed distance from the left edge.
+    const viewW = W / S;
+    const focus = s.mode === 'vine' ? s.cur.x : s.mode === 'title' ? 0 : s.pos.x;
+    const want = focus - CAM_LEAD * viewW;
+    const camBefore = camX;
+    if (s.mode !== 'dead') camX += (want - camX) * (1 - Math.exp(-dt * 5));
+    if (dt > 0) camV += ((camX - camBefore) / dt - camV) * (1 - Math.exp(-dt * 6));
+    for (const [id, v] of vineSwing) {
+      v.w += (-22 * Math.sin(v.a) - 2.2 * v.w) * dt;
+      v.a += v.w * dt;
+      if (Math.abs(v.a) < 0.004 && Math.abs(v.w) < 0.02) vineSwing.delete(id);
+    }
+    shake = Math.max(0, shake - dt);
+    // How hard the river is rising: a little while it creeps or holds under a dawdling monkey, all the way in a flood.
+    const climbing = dt > 0 ? (s.rise - lastRise) / dt : 0;
+    lastRise = s.rise;
+    const wantSurge = s.mode === 'vine' && s.dawdling ? clamp(0.3 + climbing / 1.2, 0.3, 1) : 0;
+    surge += (wantSurge - surge) * (1 - Math.exp(-dt * 5));
+    // A flood throws up spray all along its edge.
+    if (surge > 0.55) {
+      for (let i = 0; i < 2; i++) {
+        parts.push({ x: camX + Math.random() * viewW, y: riverLevel(s), vx: (Math.random() - 0.5) * 2, vy: -(1.5 + Math.random() * 3), t: 0, life: 0.3 + Math.random() * 0.25, color: '#e8feff', kind: 'drop', rot: 0, spin: 0 });
+      }
+    }
+
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake * 40, (Math.random() - 0.5) * shake * 40);
+    drawBackdrop();
+    drawTrunks(0.22, 5.5, 0.55, 'rgba(8, 44, 44, 0.5)');
+    drawTrunks(0.5, 8.5, 0.95, 'rgba(4, 28, 30, 0.62)');
+    if (s.bestDist > 0 && s.bestDist - camX > -1 && s.bestDist - camX < viewW + 1) {
+      ctx.strokeStyle = 'rgba(255,210,63,0.55)';
+      ctx.setLineDash([0.12 * S, 0.2 * S]);
+      ctx.lineWidth = 0.05 * S;
+      ctx.beginPath(); ctx.moveTo(sx(s.bestDist), 0); ctx.lineTo(sx(s.bestDist), sy(s.p.riverY)); ctx.stroke();
+      ctx.setLineDash([]);
+      text('furthest', sx(s.bestDist), sy(s.p.riverY) - 0.35 * S, 0.3 * S, COL.hand);
+    }
+    for (const vine of s.vines) {
+      if (vine.y > 0 && vine.x - camX > -5 && vine.x - camX < viewW + 5) drawBough(vine);
+    }
+    for (const vine of s.vines) {
+      if (vine.x - camX < -5 || vine.x - camX > viewW + 5) continue;
+      const held = s.mode === 'vine' && s.cur === vine;
+      drawVine(vine, held ? s.theta : vineSwing.get(vine.id)?.a || 0, held, s);
+    }
+    drawCanopy();
+    drawFlies(s);
+    if (ui.aim && s.mode === 'vine') {
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      for (const p of previewRelease(s)) {
+        ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 0.05 * S, 0, 7); ctx.fill();
+      }
+    }
+    if (s.mode === 'vine' || s.mode === 'flight') {
+      updateVis(s, dt);
+      drawTrail(s, dt);
+      drawMonkey(s);
+    } else {
+      vis.key = '';
+      trail = [];
+    }
+    drawRiver(s);
+    drawForeground();
+
+    parts = parts.filter((p) => (p.t += dt) < p.life);
+    for (const p of parts) {
+      // A puff hangs in the air and spreads; everything else falls.
+      if (p.kind === 'puff') { p.vx *= 1 - 5 * dt; p.vy *= 1 - 5 * dt; }
+      else p.vy += (p.kind === 'leaf' ? 6 : 18) * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt;
+      ctx.globalAlpha = (1 - p.t / p.life) * (p.kind === 'puff' ? 0.7 : 1);
+      ctx.fillStyle = p.color;
+      ctx.save();
+      ctx.translate(sx(p.x), sy(p.y));
+      ctx.rotate(p.rot);
+      ctx.beginPath();
+      if (p.kind === 'leaf') ctx.ellipse(0, 0, 0.16 * S, 0.07 * S, 0, 0, 7);
+      else if (p.kind === 'puff') ctx.arc(0, 0, (0.08 + 0.2 * (p.t / p.life)) * S, 0, 7);
+      else ctx.arc(0, 0, 0.07 * S, 0, 7);
+      ctx.fill();
+      ctx.restore();
+    }
+    rings = rings.filter((r) => (r.t += dt) < r.life);
+    for (const r of rings) {
+      const k = r.t / r.life;
+      ctx.globalAlpha = 1 - k;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 0.07 * S;
+      ctx.beginPath();
+      if (r.flat) ctx.ellipse(sx(r.x), sy(r.y), (0.3 + k * 1.6) * S, (0.08 + k * 0.3) * S, 0, 0, 7);
+      else ctx.arc(sx(r.x), sy(r.y), (0.25 + k * 0.7) * S, 0, 7);
+      ctx.stroke();
+    }
+    labels = labels.filter((l) => (l.t += dt) < l.life);
+    for (const l of labels) {
+      const k = l.t / l.life;
+      ctx.globalAlpha = k < 0.7 ? 1 : (1 - k) / 0.3;
+      const pop = 1 + Math.max(0, 0.12 - l.t) * 4;
+      text(l.text, clamp(sx(l.x), 0.9 * S, W - 0.9 * S), sy(l.y - k * 0.6), l.size * S * pop, l.color);
+    }
+    ctx.globalAlpha = 1;
+    drawSpeedLines();
+    ctx.restore();
+    drawHud(s, ui, dt);
+  }
+
+  return { resize, onEvent, draw, setPalette };
+}

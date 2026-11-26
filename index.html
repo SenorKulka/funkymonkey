@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Funky Monkey">
+<meta name="theme-color" content="#0b2b2e">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Funky Monkey</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #041416; overflow: hidden; overscroll-behavior: none; }
+  body { position: fixed; inset: 0; font: 14px/1.3 ui-rounded, system-ui, -apple-system, sans-serif; color: #f4fff2;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* The stage is always landscape. On an upright screen it is turned a quarter, so the phone only has to be turned on its side. */
+  #stage { position: absolute; left: 0; top: 0; width: 100vw; height: 100dvh; }
+  body.turned #stage { width: 100dvh; height: 100vw; transform-origin: 0 0; transform: translateX(100vw) rotate(90deg); }
+  /* Measures the notch and home-bar insets; main.js hands them to the stage as --safe-l, -r, -t, -b. */
+  #probe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #game { display: block; width: 100%; height: 100%; touch-action: none; }
+  #gear { position: absolute; top: calc(8px + var(--safe-t, 0px)); right: calc(8px + var(--safe-r, 0px)); width: 40px; height: 40px; border: 0; border-radius: 50%;
+    background: rgba(4, 20, 22, 0.45); color: #f4fff2; font-size: 20px; opacity: 0.6; }
+  /* The jar: the fireflies banked so far. Shown between runs; opens the colour shop. */
+  #jar { position: absolute; top: calc(8px + var(--safe-t, 0px)); left: calc(10px + var(--safe-l, 0px)); height: 40px; padding: 0 14px; border: 0; border-radius: 20px;
+    background: rgba(4, 20, 22, 0.6); color: #fff7a8; font: inherit; font-size: 17px; font-weight: 700; }
+  #jar[hidden] { display: none; }
+  #shop { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; background: rgba(4, 20, 22, 0.95);
+    padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) 40px calc(16px + var(--safe-l, 0px)); box-sizing: border-box; }
+  #shop[hidden] { display: none; }
+  #shop .bar { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+  #shop .bar strong { flex: 1; font-size: 20px; color: #fff7a8; }
+  #shop p { opacity: 0.8; margin: 4px 0 10px; }
+  #shop button { font: inherit; color: #06181a; background: #b6f23a; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; min-width: 92px; }
+  #shop button:disabled { background: #3b4a4c; color: #9fb0b2; }
+  #shop .palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  #shop .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
+  #shop .row.worn { outline: 2px solid #b6f23a; }
+  #shop .row span { flex: 1; font-size: 16px; font-weight: 700; }
+  #shop .row i { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #06181a; }
+  #panel { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; background: rgba(4, 20, 22, 0.94);
+    padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) 40px calc(16px + var(--safe-l, 0px)); box-sizing: border-box; }
+  #panel[hidden] { display: none; }
+  #panel .bar { display: flex; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 1; background: rgba(4, 20, 22, 0.94); padding: 6px 0; }
+  #panel .bar strong { flex: 1; font-size: 18px; }
+  #panel button { font: inherit; color: #06181a; background: #b6f23a; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; }
+  #panel p { opacity: 0.7; margin: 6px 0 12px; }
+  #panel .rows { columns: 300px; column-gap: 28px; }
+  #panel label { display: block; margin: 0 0 12px; break-inside: avoid; }
+  #panel label span { display: flex; justify-content: space-between; gap: 8px; }
+  #panel label.check { display: flex; gap: 10px; align-items: center; }
+  #panel input[type=range] { width: 100%; height: 28px; accent-color: #b6f23a; }
+  #panel input[type=checkbox] { width: 22px; height: 22px; accent-color: #b6f23a; }
+</style>
+</head>
+<body>
+<div id="probe"></div>
+<div id="stage">
+  <canvas id="game"></canvas>
+  <button id="gear" aria-label="Tuning">&#9881;</button>
+  <button id="jar" aria-label="Fireflies and colours" hidden></button>
+  <div id="panel" hidden></div>
+  <div id="shop" hidden></div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
