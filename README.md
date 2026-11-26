@@ -2,7 +2,7 @@
 
 # Funky Monkey
 
-A one-thumb landscape game. A macaque swings on jungle vines: **hold** to grab a vine and swing, **lift** to let go and fly. The monkey keeps its speed from swing to swing, so good timing makes it faster and faster. Grabs in a row multiply the score.
+A one-thumb landscape game. A macaque swings on jungle vines: **hold** to grab a vine and swing, **lift** to let go and fly. The monkey keeps its speed from swing to swing, so good timing makes it faster and faster. Grabs in a row multiply the score. Hold with the monkey between two vines that hang close together and it grabs both: they stretch, and throw it back up.
 
 ## Run it
 
@@ -18,7 +18,11 @@ On a computer, hold and release the space bar or the mouse button.
 
 The game is always landscape. On a phone held upright, or locked to portrait, the picture is turned a quarter: turn the phone on its side (top to the left) and play.
 
-The gear button opens the tuning panel: every number in the game on a slider, kept on the device. Between runs, the ✦ button at the top left opens the jar: the fireflies caught so far, the mission in hand, and the limb colours they buy.
+The gear button opens the tuning panel: every number in the game on a slider, kept on the device. Its last slider, "debug: hang tall test vines", adds very long vines to try the jungle's height with. Between runs, the ✦ button at the top left opens the jar: the fireflies caught so far, the mission in hand, and the limb colours they buy.
+
+## Branches
+
+`main` is the stable build: the live site serves whatever is on it. Work in progress lives on an `agent/` branch until the owner has tried it.
 
 ## Play it
 
@@ -31,7 +35,7 @@ Scores and the firefly jar live in the browser's storage for that one address, s
 ## Where things are
 
 - `docs/BRIEF.md`: the brief for the next round of work.
-- `docs/BRIEF-2-vertical.md`: the round after that (a tall jungle, the two-vine stretch, tricks).
+- `docs/BRIEF-2-vertical.md`: the round after that (a tall jungle, the two-vine stretch, tricks). Its steps A and B are built; C and D are not.
 - `docs/DECISIONS.md`: the game as built, with the reason for each decision and the open questions.
 - `favicon.svg`: the logo, drawn by hand in the game's colours. It is the browser-tab icon, and sits in the root so T3 Code shows it for the project; `assets/favicon-32.png` is the same picture for browsers that take no SVG icon.
 - `src/sim.js`: all the rules, no browser code.

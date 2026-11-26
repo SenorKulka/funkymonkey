@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DT, HANG, MIN_RADIUS, createGame, defaultParams, press, lift, step, bodyPos, canReach, candidate, fairGap, maxReachableGap, multiplier, reachesNext, riverLevel, swingG } from '../src/sim.js';
+import { DT, HANG, MIN_RADIUS, createGame, defaultParams, press, lift, step, bodyPos, canReach, candidate, fairGap, maxReachableGap, multiplier, pairCandidate, reachesNext, riverLevel, swingG } from '../src/sim.js';
 import { runBot } from '../tools/bot.mjs';
 
 function drain(s) {
@@ -34,7 +34,7 @@ function flying(s, pos, vel) {
   s.mode = 'flight';
   s.cur = null;
   s.safe = false;
-  s.ignoreId = -1;
+  s.ignoreIds = [];
   s.pos = { ...pos };
   s.vel = { ...vel };
   s.facing = vel.x >= 0 ? 1 : -1;
@@ -266,6 +266,86 @@ test('the river rises under a monkey that dawdles on one vine, and drops back wh
   assert.ok(skip.y < p.riverY - 0.8 && Math.abs(skip.y - riverLevel(risen)) < 0.05);
 });
 
+test('the stretch: held between two vines, the monkey is thrown back with the speed it brought', () => {
+  // Three plain vines from the canopy: two hanging 3 BL apart to stretch between, and one further on to leave by.
+  const between = (pos, vel, params = defaultParams()) => {
+    const s = started(3, params);
+    s.vines = [100, 103, 108].map((x, i) => ({ id: 50 + i, x, y: 0, len: 5.5, kind: 'plain', broken: false, extra: false }));
+    s.lastLow = s.vines[2];
+    return flying(s, pos, vel);
+  };
+  const fall = { x: 6, y: 8.5 };
+  const mid = { x: 101.5, y: 3.5 };
+  const s = between(mid, fall);
+  // With the thumb up nothing is grabbed, but the stretch is on offer: the lead hand for the vine ahead, the last foot for the one behind.
+  const offer = pairCandidate(s);
+  assert.deepEqual([offer.front.vine.id, offer.front.limb, offer.back.vine.id, offer.back.limb], [51, 0, 50, 3]);
+  press(s);
+  step(s);
+  const caught = drain(s).find((e) => e.type === 'catch');
+  assert.ok(s.mode === 'stretch' && caught.stretch && caught.points > 0);
+  // Nothing about its speed changes on the grab.
+  assert.ok(Math.hypot(s.vel.x - fall.x, s.vel.y - fall.y) < 0.6);
+  // The vines stretch as they take the fall up, and throw the monkey back. Once both are slack again it is rising,
+  // with the speed it brought: all of it, but for what gravity is owed for the height it has gained or lost.
+  const total = (g) => 0.5 * (g.vel.x ** 2 + g.vel.y ** 2) - swingG(g.p) * g.pos.y;
+  const e0 = 0.5 * (fall.x ** 2 + fall.y ** 2) - swingG(s.p) * mid.y;
+  run(s, (g) => g.pair.some((e) => e.ext > 0.3), 1);
+  run(s, (g) => g.pair.every((e) => e.ext === 0), 1);
+  assert.ok(s.vel.y < -6 && s.vel.x > 0, `thrown at ${s.vel.x.toFixed(1)}, ${s.vel.y.toFixed(1)}`);
+  assert.ok(Math.abs(total(s) - e0) < Math.abs(e0) * 0.02, `energy ${total(s).toFixed(1)} against ${e0.toFixed(1)}`);
+  assert.ok(Math.hypot(s.vel.x, s.vel.y) > Math.hypot(fall.x, fall.y) * 0.9);
+  // Letting go keeps the velocity it has at that moment, with a small push along it. Both vines are let go of.
+  const before = { ...s.vel };
+  const v = Math.hypot(before.x, before.y);
+  lift(s);
+  const fling = drain(s).find((e) => e.type === 'fling');
+  assert.equal(s.mode, 'flight');
+  assert.ok(Math.abs(fling.added - s.p.flingPush) < 1e-9);
+  assert.ok(Math.hypot(s.vel.x - (before.x * (v + s.p.flingPush)) / v, s.vel.y - (before.y * (v + s.p.flingPush)) / v) < 1e-9);
+  assert.deepEqual(s.ignoreIds, [51, 50]);
+  // Missing the stretch leaves an ordinary grab. Held before the body is clear of the vine behind, a foot takes that vine;
+  // held all the way in, the lead hand takes the first vine it reaches.
+  const soon = between({ x: 100.5, y: 3.5 }, fall);
+  press(soon);
+  step(soon);
+  assert.ok(soon.mode === 'vine' && soon.cur.id === 50 && soon.limb >= 2);
+  const held = between({ x: 97, y: 3 }, { x: 8, y: 0 });
+  press(held);
+  run(held, (g) => g.mode !== 'flight');
+  assert.ok(held.mode === 'vine' && held.cur.id === 50 && held.limb === 0);
+  // A rotten vine is too weak to stretch.
+  const weak = between(mid, fall);
+  weak.vines[0].kind = 'rotten';
+  assert.equal(pairCandidate(weak), null);
+  // A monkey that never lets go comes to rest: holding on past the top of the throw soaks the bounce up. Then its feet let go,
+  // and it hangs from the vine further on as after any grab, with no new grab scored. From there it can swing up and leave.
+  const stay = between(mid, fall);
+  press(stay);
+  const rest = run(stay, (g, ev) => ev.some((e) => e.type === 'settle'), 8);
+  assert.ok(stay.mode === 'vine' && stay.cur.id === 51 && stay.limb === 0);
+  assert.equal(rest.filter((e) => e.type === 'catch').length, 1);
+  assert.ok(Math.abs(stay.R * stay.omega) < 1.5);
+  run(stay, (g) => g.omega > 0 && g.theta > 0.25 && reachesNext(g));
+  lift(stay);
+  press(stay);
+  run(stay, (g) => g.mode === 'vine');
+  assert.equal(stay.cur.id, 52);
+  // The river is the clock for a stretch too. With nothing soaking the bounce up it would go on for ever: the river floods and takes the monkey.
+  const sit = between(mid, fall, { ...defaultParams(), stretchDrag: 0 });
+  press(sit);
+  const end = run(sit, (g) => g.mode === 'dead', 20);
+  assert.ok(!end.some((e) => e.type === 'settle') && end.some((e) => e.type === 'rise' && e.flood));
+  assert.equal(end.at(-1).cause, 'swept');
+  // A scripted player that stretches whenever it can gets through the jungle, and really does stretch. One that only reacts late almost never does.
+  const keen = [1, 2, 3].map((seed) => runBot({ grab: 'stretch', vines: 60, seed }));
+  assert.ok(keen.every((r) => !r.stuck) && keen.filter((r) => !r.dead).length >= 2);
+  assert.ok(keen.reduce((n, r) => n + r.stretches, 0) >= 6);
+  const sloppy = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => runBot({ grab: 'sloppy', vines: 60, seed }));
+  const sum = (f) => sloppy.reduce((n, r) => n + f(r), 0);
+  assert.ok(sum((r) => r.stretches) <= sum((r) => r.limbs.length) * 0.02, `sloppy stretched on ${sum((r) => r.stretches)} of ${sum((r) => r.limbs.length)} grabs`);
+});
+
 test('grabs in a row multiply the score; swinging back to build speed ends the row', () => {
   const go = runBot({ grab: 'early', vines: 40 });
   const wait = runBot({ grab: 'early', patient: true, vines: 40 });
@@ -372,6 +452,22 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
     assert.ok(vines.some((v) => v.extra) && vines.some((v) => v.kind === 'rotten'));
     assert.deepEqual([...seenFlies].sort(), [false, true], 'fireflies along the high line and the fast one');
   }
+  // The debug tall vines hang above the same stretch of jungle and change nothing in the first storey.
+  const walk = (tallTest) => {
+    const s = started(11, { ...defaultParams(), tallTest });
+    s.safe = false;
+    const seen = new Map();
+    for (let x = 0; x <= 300; x += 30) {
+      s.pos.x = x;
+      step(s);
+      for (const v of s.vines) seen.set(v.id, v);
+    }
+    return [...seen.values()];
+  };
+  const tall = walk(1);
+  const upper = tall.filter((v) => v.tall);
+  assert.ok(upper.length >= 10 && upper.every((v) => v.y < 0) && upper.some((v) => v.y + v.len > 2));
+  assert.deepEqual(tall.filter((v) => !v.tall), walk(0));
   // A player who simply holds and goes gets through every jungle tried.
   for (const seed of [1, 2, 3, 4, 5]) assert.equal(runBot({ grab: 'early', vines: 60, seed }).dead, false, `jungle ${seed}`);
 });

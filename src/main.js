@@ -1,5 +1,5 @@
 // The page: input, the fixed-step loop, and wiring between rules, drawing and sound.
-import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, reachesNext } from './sim.js';
+import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, pairCandidate, reachesNext, vinesAhead } from './sim.js';
 import { createRenderer } from './render.js';
 import * as sfx from './sfx.js';
 import { buildPanel, loadSaved, DEFAULT_OPTS } from './tune.js';
@@ -54,16 +54,17 @@ if ('serviceWorker' in navigator && window.isSecureContext && !local) {
 }
 
 // A handle for the browser console and for scripted play-throughs.
-window.funky = { game, params, meta, candidate: () => candidate(game), reaches: () => reachesNext(game) };
+window.funky = { game, params, meta, candidate: () => candidate(game), pair: () => pairCandidate(game), reaches: () => reachesNext(game) };
 
 const assets = {};
-for (const [name, src] of [['bg', 'assets/bg-jungle.jpg'], ['canopy', 'assets/canopy.png'], ['icon', 'assets/icon-180.png']]) {
+for (const [name, src] of [['bg', 'assets/bg-jungle-tall.jpg'], ['leaves', 'assets/leaves-band.png'], ['icon', 'assets/icon-180.png']]) {
   const img = new Image();
   img.onload = () => (assets[name] = img);
   img.src = src;
 }
 
 const renderer = createRenderer(canvas, assets);
+window.funky.view = () => renderer.view();
 renderer.setPalette(palette(meta));
 
 // The game is always landscape. A phone held upright (or locked to portrait)
@@ -172,8 +173,23 @@ let floodsMet = 0; // times the river has flooded under the monkey this visit
 let flooding = false;
 let dawdles = 0; // times the river has started to creep up this visit
 let creeping = false;
+let stretched = 0; // stretches made this visit; the stretch explains itself until there have been a few
+const pairsShown = new Set(); // the pairs of vines it has been pointed out on
+
+/** Two vines ahead that hang close enough to stretch between, or null. */
+function pairAhead() {
+  const [a, b] = vinesAhead(game, 2);
+  if (!a || !b || a.kind === 'rotten' || b.kind === 'rotten') return null;
+  // Close enough that the lead hand and the last foot can reach one each, with a little to spare.
+  return b.x - a.x <= 3 * params.limbGap + 2 * params.stretchReach - 0.4 ? [a, b] : null;
+}
 
 function hint() {
+  if (game.mode === 'stretch') {
+    // Stretched between two vines: the first few times, say when the vines are throwing the monkey back.
+    if (stretched > 3) return null;
+    return game.vel.y < -1 ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
+  }
   if (game.mode !== 'vine' && game.mode !== 'flight') return null;
   // A rotten vine explains itself the first few times it comes up.
   if (rottenMet < 3) {
@@ -185,6 +201,16 @@ function hint() {
   if (game.mode === 'vine' && flooding && floodsMet <= 3) return { hint: 'GO!', hintColor: '#ff7a59' };
   if (coached >= 5 && game.best > 0) {
     if (game.mode === 'vine' && creeping && dawdles <= 3 && game.rise > 0.15) return { hint: 'the river is rising', hintColor: '#9fe6f0' };
+    // The stretch explains itself until the player has made a few: where two vines hang close together, a line between
+    // them says what to do there. It is pointed out on a dozen pairs at most.
+    if (params.stretchOn && stretched < 3) {
+      if (game.mode === 'flight' && !down && pairCandidate(game)) return { hint: 'HOLD!', hintColor: '#b6f23a' };
+      const two = pairAhead();
+      if (two && (pairsShown.has(two[0].id) || pairsShown.size < 12)) {
+        pairsShown.add(two[0].id);
+        return { hint: 'let go, then HOLD between', hintColor: '#b6f23a', hintAt: { x: (two[0].x + two[1].x) / 2, y: Math.min(two[0].y + two[0].len, two[1].y + two[1].len) + 0.7 } };
+      }
+    }
     return null;
   }
   if (game.mode === 'vine') {
@@ -216,6 +242,7 @@ function handle(e) {
     flooding = e.flood;
   }
   if (e.type === 'catch' || e.type === 'release' || e.type === 'splash') creeping = flooding = false;
+  if (e.type === 'fling') stretched++;
   if (e.type === 'catch') {
     coached++;
     if (e.kind === 'rotten') rottenMet++;

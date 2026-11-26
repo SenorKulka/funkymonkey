@@ -1,5 +1,5 @@
 // Drawing only. Reads the game state from sim.js and never changes it.
-import { HANG, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, previewRelease, riverLevel } from './sim.js';
+import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, stretchGrip } from './sim.js';
 
 const COL = {
   // A Japanese macaque: grey-tan fur, a cream chest, a bare rosy face.
@@ -28,6 +28,29 @@ const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI"
 const CAM_LEAD = 0.24; // the held vine sits this share of the screen from the left edge
 const FLIP_TIME = 0.42; // seconds a somersault takes
 const MIN_VIEW_W = 14; // body lengths that must fit across, however narrow the window
+// The camera follows the monkey up once it is above the canopy line (y = 0). Below that it never moves, so the first storey looks as it always did.
+const CAM_RAMP = 3; // BL above the canopy line over which the camera goes from still to following fully
+const CAM_RIDE = 0.42; // high up, the monkey rides this share of the screen down from the top
+const CAM_LOOK = 0.2; // the camera looks ahead by this many seconds of the monkey's vertical speed:
+const CAM_LOOK_UP = 3; // up when it rises (BL at most),
+const CAM_LOOK_DOWN = 2.5; // and down when it falls, so the river comes back into view early
+const CAM_FALL_AHEAD = 0.3; // falling, the camera heads back to the first storey this many seconds before the monkey gets there
+const CAM_BAND = 1; // high up, the monkey can move this far before the camera stirs (BL)
+const CAM_RATE = 6; // how quickly the camera closes on where it wants to be (per s)
+const CAM_SPEED_RATE = 8; // the monkey's vertical speed is smoothed before the camera uses it, so a grab does not jerk the view (per s)
+const CAM_EDGE_TOP = 1; // the monkey is kept at least this far below the top of the screen (BL),
+const CAM_EDGE_RISING = 0.12; // and this many seconds of its rise further, up to 2.5 BL: room to see what it is rising into
+const CAM_EDGE_RATE = 15; // how firmly the camera is pushed up to keep that room (per s)
+const CAM_EDGE_HARD = 0.5; // whatever else, the monkey is never nearer an edge of the screen than this (BL)
+const CAM_EDGE_BOTTOM = 1.5; // while the camera is up, the monkey is kept this far above the bottom of the screen (BL)
+const CAM_EDGE_SIDE = 1.5; // and it is never nearer the left or right edge than this (BL)
+const CAM_SWING = 7.5; // a swing wider than any first-storey vine gives carries the camera along with it (BL to either side of the vine)
+const CAM_TOP = (LEAF_LAYERS - 1) * STOREY + 8; // the camera's highest rise: there the backdrop shows its very top (BL)
+const BG_TALL = 2.25; // the tall backdrop is drawn this many screens high
+const BG_HOME = 0.85; // in the first storey the screen's bottom edge is this far down the backdrop
+const BG_SIDE = 0.06; // how fast the backdrop slides sideways, against the vines
+const LEAF_H = 3.2; // a leaf layer's picture is this tall (BL): the leaves fill the middle three quarters of it
+const LEAF_UP = 2.25; // and its top edge sits this far above the layer's line, so the lowest leaves hang half a body length below
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -57,6 +80,8 @@ export function createRenderer(canvas, assets) {
   let time = 0;
   let viewH = 9.5; // body lengths from the top of the screen to the bottom
   let camX = -4;
+  let camY = 0; // how far the camera has risen: 0 in the first storey, negative above it (BL)
+  let camVy = 0; // the monkey's vertical speed as the camera sees it: smoothed (BL/s)
   let camV = 0; // camera speed in BL/s, smoothed: drives the speed streaks
   let shake = 0;
   let headLift = 0;
@@ -99,11 +124,15 @@ export function createRenderer(canvas, assets) {
   }
 
   const sx = (x) => (x - camX) * S;
-  const sy = (y) => anchorPx + y * S;
+  const sy = (y) => anchorPx + (y - camY) * S;
+  /** How far down the screen (px) a row of scenery has slid because the camera has risen: `depth` 1 moves with the vines, less is further off. */
+  const sunk = (depth) => -camY * S * depth;
 
   function onEvent(e, s) {
     if (e.type === 'start') {
       camX = s.pos.x + 1 - CAM_LEAD * (W / S);
+      camY = 0;
+      camVy = 0;
       camV = 0;
       parts = [];
       labels = [];
@@ -120,12 +149,17 @@ export function createRenderer(canvas, assets) {
       rings.push({ x: e.x, y: e.y, t: 0, life: 0.3, color });
       // The faster the grab, the more leaves it shakes loose.
       burst(e.x, e.y, Math.round(clamp(e.speed, 3, 14)), ['#8fe04a', '#b6f23a', '#4fae5a'], 2 + e.speed * 0.35, 'leaf');
+      // A stretch takes hold of two vines: the feet's one shakes too.
+      if (e.stretch) {
+        rings.push({ x: e.x2, y: e.y2, t: 0, life: 0.3, color: COL.foot });
+        burst(e.x2, e.y2, Math.round(clamp(e.speed, 3, 14)), ['#8fe04a', '#b6f23a', '#4fae5a'], 2 + e.speed * 0.35, 'leaf');
+      }
       // A grab that fought the vine and lost its speed jolts.
       if (e.kept < 0.75) shake = Math.max(shake, (1 - e.kept) * 0.3);
     } else if (e.type === 'release') {
       vineSwing.set(e.vineId, { a: e.theta, w: e.omega });
       // Let go from a foot grip, the monkey turns a somersault on its way out.
-      if (s.limb >= 2 && Math.abs(s.vel.x) > 2) {
+      if (!e.stretch && s.limb >= 2 && Math.abs(s.vel.x) > 2) {
         flip = FLIP_TIME;
         flipDir = s.vel.x > 0 ? 1 : -1;
       }
@@ -140,6 +174,22 @@ export function createRenderer(canvas, assets) {
         });
       }
       rings.push({ x: e.x, y: e.y, t: 0, life: 0.28, color: COL.foot });
+    } else if (e.type === 'fling') {
+      // Thrown by the two vines of a stretch: both whip back, and a puff is left where the monkey was.
+      vineSwing.set(e.backId, { a: e.backTheta, w: 0 });
+      const v = e.speed || 1;
+      const n = Math.round(clamp(e.speed, 4, 14));
+      for (let i = 0; i < n; i++) {
+        const back = 1 + Math.random() * 0.35 * e.speed;
+        parts.push({
+          x: e.x, y: e.y, vx: (-e.vx / v) * back + (Math.random() - 0.5) * 3, vy: (-e.vy / v) * back + (Math.random() - 0.5) * 3,
+          t: 0, life: 0.3 + Math.random() * 0.25, color: i % 3 ? '#f4fff2' : i % 2 ? COL.hand : COL.foot, kind: 'puff', rot: 0, spin: 0,
+        });
+      }
+      rings.push({ x: e.x, y: e.y, t: 0, life: 0.35, color: '#f4fff2' });
+    } else if (e.type === 'settle') {
+      // The bounce has died and the feet have let go: their vine swings free.
+      vineSwing.set(e.vineId, { a: e.theta, w: 0 });
     } else if (e.type === 'mission') {
       toast = { text: e.text, reward: e.reward, t: 0 };
     } else if (e.type === 'fly') {
@@ -201,6 +251,24 @@ export function createRenderer(canvas, assets) {
       const c = at(HANG, lag * 0.4);
       return { key: `v${s.cur.id}:${s.catchT}`, c, ang: Math.atan2(inv ? u.y : -u.y, inv ? u.x : -u.x), head: inv ? Math.PI : s.theta * -0.3, limbs };
     }
+    if (s.mode === 'stretch') {
+      // Spread between two vines: the hands on the one ahead, the feet on the one behind, the body slung between them.
+      const [front, back] = s.pair;
+      const gf = stretchGrip(s, front);
+      const gb = stretchGrip(s, back);
+      const limbs = [];
+      limbs[0] = gf;
+      limbs[1] = { x: gf.x, y: gf.y + 0.34 };
+      limbs[3] = gb;
+      limbs[2] = { x: gb.x, y: gb.y + 0.34 };
+      return {
+        key: `s${front.vine.id}:${s.catchT}`,
+        c: { x: s.pos.x, y: s.pos.y + 0.25 },
+        ang: Math.atan2(gf.y - gb.y, gf.x - gb.x),
+        head: s.facing * 0.4,
+        limbs,
+      };
+    }
     const tilt = flightTilt(s);
     return {
       key: 'f',
@@ -247,12 +315,12 @@ export function createRenderer(canvas, assets) {
     } else flip = 0;
   }
 
-  /** Tiles an image sideways for ever, every other tile mirrored so the joins never show. */
-  function tile(img, shift, w, y, h, sy0 = 0, sh = img.height) {
+  /** Tiles an image sideways for ever, every other tile mirrored so the joins never show. `mirror` false: a picture made to repeat, laid side by side. */
+  function tile(img, shift, w, y, h, sy0 = 0, sh = img.height, mirror = true) {
     const first = Math.floor(shift / w);
     for (let i = first; i * w - shift < W; i++) {
       const x = Math.round(i * w - shift);
-      if (i % 2 === 0) ctx.drawImage(img, 0, sy0, img.width, sh, x, y, w + 1, h);
+      if (!mirror || i % 2 === 0) ctx.drawImage(img, 0, sy0, img.width, sh, x, y, w + 1, h);
       else {
         ctx.save();
         ctx.translate(x + w, 0);
@@ -272,31 +340,38 @@ export function createRenderer(canvas, assets) {
     ctx.fillRect(0, 0, W, H);
     const img = assets.bg;
     if (img) {
-      // The picture is portrait; a wide screen shows the band through its middle.
-      const band = 0.6;
-      tile(img, camX * S * 0.06, Math.ceil((H * img.width) / (img.height * band)), 0, H, img.height * 0.14, img.height * band);
+      // One tall picture, from the undergrowth up through the trunks and the leaves to the sky. The first storey
+      // shows its trunks; as the camera rises the picture slides down, slower than the vines do, until its top is in view.
+      const h = Math.ceil(H * BG_TALL);
+      const rise = clamp(-camY / CAM_TOP, 0, 1);
+      tile(img, camX * S * BG_SIDE, Math.ceil((h * img.width) / img.height), Math.round((H - h * BG_HOME) * (1 - rise)), h);
     }
   }
 
-  /** A row of tree trunks that slides by slower than the vines: the nearer the row, the faster. */
+  /** A row of tree trunks that slides by slower than the vines: the nearer the row, the faster. As the camera rises, a row drops away at its own pace too. */
   function drawTrunks(depth, spacing, width, color) {
     const shift = camX * S * depth;
     const step = spacing * S;
+    const foot = H + sunk(depth); // where the row stands: the bottom edge of the screen, in the first storey
     ctx.fillStyle = color;
     for (let i = Math.floor(shift / step) - 1; i * step - shift < W + step; i++) {
       const r = hash(i * 7 + depth * 100);
       const x = i * step - shift + r * step * 0.6;
       const w = width * S * (0.7 + 0.6 * hash(i * 13 + 1));
       const lean = (hash(i * 3 + 2) - 0.5) * w * 1.2;
+      // The lowest screen-height of the trunk flares to its foot; above that it runs straight up out of sight.
+      const neck = foot - H;
       ctx.beginPath();
-      ctx.moveTo(x - w * 0.5 + lean, 0);
-      ctx.lineTo(x + w * 0.5 + lean, 0);
-      ctx.quadraticCurveTo(x + w * 0.4, H * 0.5, x + w * 0.75, H);
-      ctx.lineTo(x - w * 0.75, H);
-      ctx.quadraticCurveTo(x - w * 0.4, H * 0.5, x - w * 0.5 + lean, 0);
+      ctx.moveTo(x - w * 0.5 + lean, Math.min(0, neck));
+      ctx.lineTo(x + w * 0.5 + lean, Math.min(0, neck));
+      ctx.lineTo(x + w * 0.5 + lean, neck);
+      ctx.quadraticCurveTo(x + w * 0.4, neck + H * 0.5, x + w * 0.75, foot);
+      ctx.lineTo(x - w * 0.75, foot);
+      ctx.quadraticCurveTo(x - w * 0.4, neck + H * 0.5, x - w * 0.5 + lean, neck);
       ctx.fill();
       // A clump of undergrowth at its foot.
-      const by = H - 0.6 * S;
+      const by = foot - 0.6 * S;
+      if (by - 3 * w > H) continue;
       for (let j = 0; j < 3; j++) {
         ctx.beginPath();
         ctx.arc(x + (j - 1) * w * 1.1, by + hash(i + j * 5) * 0.4 * S, w * (0.9 + hash(i * 5 + j) * 0.6), 0, 7);
@@ -310,6 +385,8 @@ export function createRenderer(canvas, assets) {
     const depth = 1.6;
     const shift = camX * S * depth;
     const step = 7.5 * S;
+    const base = H + sunk(depth); // nearer than anything else, they drop out of sight first as the camera rises
+    if (base - 2 * S > H) return;
     ctx.fillStyle = 'rgba(2, 16, 18, 0.92)';
     for (let i = Math.floor(shift / step) - 1; i * step - shift < W + step; i++) {
       const x = i * step - shift + hash(i * 11) * step * 0.5;
@@ -317,7 +394,7 @@ export function createRenderer(canvas, assets) {
       for (let j = -2; j <= 2; j++) {
         const a = j * 0.42 + (hash(i + j * 9) - 0.5) * 0.2;
         ctx.save();
-        ctx.translate(x, H + 0.15 * S);
+        ctx.translate(x, base + 0.15 * S);
         ctx.rotate(a);
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -329,38 +406,52 @@ export function createRenderer(canvas, assets) {
     }
   }
 
-  function drawCanopy() {
-    const img = assets.canopy;
-    const bottom = anchorPx + 0.45 * S;
-    if (!img) {
-      ctx.fillStyle = '#062a22';
-      ctx.fillRect(0, 0, W, bottom - 0.3 * S);
-      return;
+  /** The leaf layers: the canopy at y = 0 and one a storey above another. Each is a band of leaves the monkey can fly through. */
+  function drawLeafLayers() {
+    const img = assets.leaves;
+    const h = LEAF_H * S;
+    const w = img ? Math.ceil((h * img.width) / img.height) : 1;
+    for (let i = 0; i < LEAF_LAYERS; i++) {
+      const top = sy(-i * STOREY - LEAF_UP);
+      if (top > H || top + h < 0) continue;
+      if (img) tile(img, camX * S + i * 0.37 * w, w, Math.round(top), h, 0, img.height, false);
+      else {
+        ctx.fillStyle = '#062a22';
+        ctx.fillRect(0, top + 0.15 * h, W, 0.65 * h);
+      }
     }
-    const h = bottom / 0.6; // the leaves fill about the top 60% of the strip
-    tile(img, camX * S, Math.ceil((h * img.width) / img.height), 0, h);
   }
 
-  function drawVine(vine, ang, held, s) {
+  /**
+   * `hold`: null for a free vine, or { grip, slack, lean, ext } for one the monkey has hold of: where the limb is,
+   * the angle the loose end hangs at, the vine's lean for its leaves, and how far it is stretched (BL).
+   */
+  function drawVine(vine, ang, hold, s) {
     const c = VINE[vine.kind] || VINE.plain;
+    const held = !!hold;
     // A snapped vine keeps only a frayed stump.
     const len = vine.broken ? vine.len * 0.38 : vine.len;
     // A free vine hangs straight. A held one runs taut to the gripping limb, and the rest hangs slack below it.
     let knee = null;
     let tip;
     if (held) {
-      const g = vis.limbs[s.limb];
-      const r = Math.min(len, Math.hypot(g.x - vine.x, g.y - vine.y));
-      const slack = clamp(s.theta * 0.35 - s.omega * 0.1, -1, 1);
-      knee = { x: g.x, y: g.y, r };
-      tip = { x: g.x + (len - r) * Math.sin(slack), y: g.y + (len - r) * Math.cos(slack) };
+      const g = hold.grip;
+      // A stretched vine is longer than it was: the part above the grip takes the stretch.
+      const r = Math.min(len + hold.ext, Math.hypot(g.x - vine.x, g.y - vine.y));
+      const rest = Math.max(0, len - (r - hold.ext));
+      knee = { x: g.x, y: g.y, r, rest };
+      tip = { x: g.x + rest * Math.sin(hold.slack), y: g.y + rest * Math.cos(hold.slack) };
     } else tip = { x: vine.x + len * Math.sin(ang), y: vine.y + len * Math.cos(ang) };
+    // Leaves and marks are laid along the vine as it is now, stretch and all.
+    const run = knee ? knee.r + knee.rest : len;
+    // A vine hangs from the leaf layer above it, or from a bough drooping out of that layer.
+    const droop = vine.y - Math.floor(vine.y / STOREY + 1e-9) * STOREY;
     /** A screen point `d` along the vine from its anchor, `off` to one side. */
     const at = (d, off = 0) => {
       const below = knee && d > knee.r;
       const a = below ? knee : { x: vine.x, y: vine.y };
       const b = below || !knee ? tip : knee;
-      const span = below ? len - knee.r : knee ? knee.r : len;
+      const span = below ? knee.rest : knee ? knee.r : len;
       const t = (below ? d - knee.r : d) / Math.max(1e-6, span);
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -369,7 +460,7 @@ export function createRenderer(canvas, assets) {
     };
     const trace = () => {
       ctx.beginPath();
-      ctx.moveTo(sx(vine.x), sy(vine.y) - (vine.y > 0 ? 0.08 : 0.6) * S);
+      ctx.moveTo(sx(vine.x), sy(vine.y) - (droop > 0.01 ? 0.08 : 0.6) * S);
       if (knee) ctx.lineTo(sx(knee.x), sy(knee.y));
       ctx.lineTo(sx(tip.x), sy(tip.y));
       ctx.stroke();
@@ -381,20 +472,22 @@ export function createRenderer(canvas, assets) {
     ctx.strokeStyle = c.edge;
     ctx.lineWidth = 0.17 * S;
     trace();
-    ctx.strokeStyle = failing ? COL.toe : held && vine.kind === 'plain' ? '#d6ff6e' : c.core;
-    ctx.lineWidth = 0.09 * S;
+    // How hard a stretched vine is pulling shows in its colour: from the green of a held vine through yellow to hot orange.
+    const pull = held ? clamp(hold.ext / 0.7, 0, 1) : 0;
+    ctx.strokeStyle = failing ? COL.toe : pull > 0.02 ? `hsl(${75 - 58 * pull}, 100%, ${70 - 8 * pull}%)` : held && vine.kind === 'plain' ? '#d6ff6e' : c.core;
+    ctx.lineWidth = (0.09 - 0.025 * pull) * S;
     if (vine.kind === 'rotten') ctx.setLineDash([0.32 * S, 0.2 * S]);
     trace();
     ctx.setLineDash([]);
     // Leaves, so a vine never reads as a bare line. A rotten vine has only a few, drooping.
     const marks = Math.max(2, Math.round(len / 0.72));
     const n = vine.kind === 'rotten' ? Math.ceil(marks / 2) : marks;
-    const lean = held ? s.theta : ang;
+    const lean = held ? hold.lean : ang;
     ctx.fillStyle = c.leaf;
     for (let i = 1; i <= n; i++) {
       const f = i / (n + 0.6) + (vine.id % 3) * 0.02;
       const sd = (i + vine.id) % 2 ? 1 : -1;
-      const p = at(f * len, sd * 0.13);
+      const p = at(f * run, sd * 0.13);
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, 0.13 * S, 0.06 * S, sd * (vine.kind === 'rotten' ? 1.2 : 0.6) + lean, 0, Math.PI * 2);
       ctx.fill();
@@ -413,11 +506,11 @@ export function createRenderer(canvas, assets) {
     ctx.beginPath(); ctx.arc(x1, y1, 0.1 * S, 0, Math.PI * 2); ctx.fill();
   }
 
-  /** A bough drooping out of the canopy, for a vine that hangs from lower down. */
-  function drawBough(vine) {
-    const half = (1.3 + vine.y * 0.55) * S;
+  /** A bough drooping out of a leaf layer, for a vine that hangs from lower down than the layer itself. `layer`: that layer's y. */
+  function drawBough(vine, layer) {
+    const half = (1.3 + (vine.y - layer) * 0.55) * S;
     const x = sx(vine.x);
-    const top = sy(-0.5);
+    const top = sy(layer - 0.5);
     const low = sy(vine.y);
     const lean = (hash(vine.id * 3 + 1) - 0.5) * 0.6 * S;
     const trace = () => {
@@ -518,8 +611,9 @@ export function createRenderer(canvas, assets) {
     const pt = (k) => ({ x: c.x + A.x * k, y: c.y + A.y * k });
     const shoulder = pt(0.32);
     const hip = pt(-0.36);
-    // With the thumb up, show which limb would grab if it came down now.
-    const cand = s.mode === 'flight' && !s.held ? candidate(s) : null;
+    // With the thumb up, show what would grab if it came down now: both ends of a stretch, if one is on offer, or else one limb.
+    const two = s.mode === 'flight' && !s.held && !s.safe ? pairCandidate(s) : null;
+    const cand = !two && s.mode === 'flight' && !s.held ? candidate(s) : null;
     // A macaque's short stub of a tail.
     const wag = Math.sin(time * 6) * 0.06;
     const tb = pt(-0.52);
@@ -550,7 +644,7 @@ export function createRenderer(canvas, assets) {
     ctx.rotate(vis.head);
     ctx.scale(S * 1.15, S * 1.15);
     const scared = s.mode === 'flight' && s.vel.y > 9; // falling fast
-    const open = s.mode === 'flight' || scared;
+    const open = s.mode === 'flight' || s.mode === 'stretch' || scared;
     // Small ears, a thick ruff of fur, then the bare rosy face with a brow and a short muzzle.
     ctx.fillStyle = COL.face;
     ctx.beginPath(); ctx.arc(-0.31, 0.03, 0.08, 0, 7); ctx.arc(0.31, 0.03, 0.08, 0, 7); ctx.fill();
@@ -574,19 +668,49 @@ export function createRenderer(canvas, assets) {
     ctx.restore();
     // Limb dots last, so the four of them always read.
     const hold = s.mode === 'vine' ? s.limb : -1;
-    for (const i of [3, 1, 2, 0]) limbDot(vis.limbs[i], i, (cand && cand.limb === i) || hold === i);
-    if (cand) {
-      const l = vis.limbs[cand.limb];
-      ctx.strokeStyle = limbColor(cand.limb);
+    const spread = s.mode === 'stretch' || !!two;
+    for (const i of [3, 1, 2, 0]) limbDot(vis.limbs[i], i, (cand && cand.limb === i) || hold === i || (spread && (i === 0 || i === 3)));
+    const ring = (l, i) => {
+      ctx.strokeStyle = limbColor(i);
       ctx.lineWidth = 0.05 * S;
       ctx.beginPath(); ctx.arc(sx(l.x), sy(l.y), (0.36 + Math.sin(time * 30) * 0.03) * S, 0, 7); ctx.stroke();
+    };
+    if (cand) ring(vis.limbs[cand.limb], cand.limb);
+    if (two) {
+      // A stretch is on offer: the lead hand and the last foot are ringed, and each reaches for its vine.
+      for (const end of [two.front, two.back]) {
+        const l = vis.limbs[end.limb];
+        ring(l, end.limb);
+        ctx.setLineDash([0.1 * S, 0.12 * S]);
+        ctx.beginPath(); ctx.moveTo(sx(l.x), sy(l.y)); ctx.lineTo(sx(end.at.x), sy(end.at.y)); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(sx(end.at.x), sy(end.at.y), 0.16 * S, 0, 7); ctx.stroke();
+      }
     }
+  }
+
+  /**
+   * How hard a stretch will throw, shown as the flight the monkey would take if it let go now: that flight keeps
+   * the velocity it has at this moment. Dim while the vines are still taking its speed up, bright once they throw it back.
+   */
+  function drawThrow(s) {
+    const pts = previewRelease(s, 1 / 30, 1.1);
+    const up = s.vel.y < 0;
+    const speed = Math.hypot(s.vel.x, s.vel.y);
+    const a = up ? clamp(speed / 8, 0.35, 0.95) : 0.22;
+    ctx.fillStyle = up ? COL.hand : '#ffffff';
+    for (let i = 2; i < pts.length; i += 2) {
+      ctx.globalAlpha = a * (1 - i / pts.length);
+      ctx.beginPath(); ctx.arc(sx(pts[i].x), sy(pts[i].y), (up ? 0.085 : 0.05) * S, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawRiver(s) {
     // The surface is wherever the rules say it is: it rises under a monkey that dawdles.
     // Rising water is rougher and its edge is white, so the player sees it coming before it arrives.
     const top = sy(riverLevel(s));
+    if (top - 0.5 * S > H) return; // the camera is up, and the river is out of sight below
     const rough = 1 + 2.2 * surge;
     const quick = 1 + 1.5 * surge;
     const edge = (x) => top + (Math.sin((x + camX * S) / (0.9 * S) + time * 1.6 * quick) * 0.07 + Math.sin((x + camX * S) / (0.37 * S) - time * 2.3 * quick) * 0.03) * rough * S;
@@ -673,11 +797,12 @@ export function createRenderer(canvas, assets) {
       ['LET GO', 'to fly', COL.text],
       ['grab early', 'for a long swing that builds speed', COL.hand],
       ['grab late', 'for a quick flick and a kick of speed', COL.foot],
+      ['hold between two vines', 'to be flung back up', COL.vine],
       ['fast and flat', 'skips off the river', '#d9fbff'],
     ];
-    const gapY = u * 0.092;
+    const gapY = u * 0.08;
     rows.forEach((r, i) => {
-      const y = H * 0.36 + i * gapY + (i >= 2 ? gapY * 0.35 : 0);
+      const y = H * 0.34 + i * gapY + (i >= 2 ? gapY * 0.35 : 0);
       const px = u * (i >= 2 ? 0.046 : 0.056);
       text(r[0], tx, y, px, r[2], 'left');
       ctx.font = `800 ${px}px ${FONT}`;
@@ -750,7 +875,7 @@ export function createRenderer(canvas, assets) {
     text(`✦ ${ui.jar || 0}${s.best > 0 ? `   best ${s.best}` : ''}`, lx, top - u * 0.22, u * 0.3, 'rgba(244,255,242,0.8)', 'left', 600);
     if (ui.mission) missionLine(ui.mission, lx, top + u * 0.2, u * 0.26, 'left');
     drawToast(u, by + bh + u * 0.55);
-    if (ui.hint && (s.mode === 'vine' || s.mode === 'flight')) {
+    if (ui.hint && (s.mode === 'vine' || s.mode === 'flight' || s.mode === 'stretch')) {
       // Prompts ride above the monkey, where the player is already looking;
       // a prompt about a vine hangs under that vine instead.
       const px = u * (ui.hintAt ? 0.4 : 0.5);
@@ -759,6 +884,37 @@ export function createRenderer(canvas, assets) {
       const y = Math.max(by + bh + px, sy(at.y));
       text(ui.hint, x, y, px, ui.hintColor || COL.text);
     }
+  }
+
+  /**
+   * The camera's rise. In the first storey it stays where it always was. Once the monkey is above the canopy line
+   * the camera follows it up, looking a little ahead of its vertical speed, and comes back down with it. High up,
+   * a small movement (a swing on a short grip) leaves the camera still. The monkey is never let off the screen.
+   */
+  function followUp(s, dt) {
+    if (s.mode === 'title') {
+      camY = 0;
+      return;
+    }
+    const b = s.mode === 'vine' ? bodyPos(s) : s.pos;
+    const vy = s.mode === 'vine' ? -s.R * Math.sin(s.theta) * s.omega : s.mode === 'dead' ? 0 : s.vel.y;
+    camVy += (vy - camVy) * (1 - Math.exp(-dt * CAM_SPEED_RATE));
+    const tall = H / S; // the screen's height in BL
+    const above = anchorPx / S; // how far the top of the screen is above the camera's own line
+    // A falling monkey is treated as already where it will be in a moment, so the camera starts for home early.
+    const w = clamp(-(b.y + Math.max(0, camVy) * CAM_FALL_AHEAD) / CAM_RAMP, 0, 1);
+    const look = clamp(camVy * CAM_LOOK, -CAM_LOOK_UP, CAM_LOOK_DOWN);
+    const want = w * Math.min(0, b.y - (CAM_RIDE * tall - above) + look);
+    const off = want - camY;
+    const band = CAM_BAND * w;
+    if (Math.abs(off) > band) camY += (off - Math.sign(off) * band) * (1 - Math.exp(-dt * CAM_RATE));
+    if (w === 0 && Math.abs(camY) < 0.002) camY = 0;
+    // A monkey rising fast is given room above it; and whatever the easing is doing, it stays on the screen.
+    const room = b.y + above - CAM_EDGE_TOP - clamp(-camVy * CAM_EDGE_RISING, 0, 2.5);
+    if (camY > room) camY += (room - camY) * (1 - Math.exp(-dt * CAM_EDGE_RATE));
+    camY = Math.min(camY, b.y + above - CAM_EDGE_HARD);
+    camY = Math.max(camY, b.y - (tall - above - CAM_EDGE_BOTTOM));
+    camY = clamp(camY, -CAM_TOP, 0);
   }
 
   function draw(s, dt, ui) {
@@ -770,13 +926,19 @@ export function createRenderer(canvas, assets) {
     if (s.mode === 'title') zoom = 1;
     layout(s.p.riverY);
     if (toast && (toast.t += dt) > 2.6) toast = null;
-    headLift += ((s.mode === 'flight' ? 0.3 : 0) - headLift) * (1 - Math.exp(-dt * 14));
+    headLift += ((s.mode === 'flight' || s.mode === 'stretch' ? 0.3 : 0) - headLift) * (1 - Math.exp(-dt * 14));
+    followUp(s, dt);
     // Camera: the held vine (or the flying monkey) sits a fixed distance from the left edge.
     const viewW = W / S;
-    const focus = s.mode === 'vine' ? s.cur.x : s.mode === 'title' ? 0 : s.pos.x;
+    let focus = s.mode === 'vine' ? s.cur.x : s.mode === 'stretch' ? (s.pair[0].vine.x + s.pair[1].vine.x) / 2 : s.mode === 'title' ? 0 : s.pos.x;
+    const body = s.mode === 'vine' ? bodyPos(s) : s.pos;
+    // On a very long vine the swing is wider than the screen: past a first-storey swing's width, the camera goes with the monkey.
+    if (s.mode === 'vine' && Math.abs(body.x - focus) > CAM_SWING) focus = body.x - Math.sign(body.x - focus) * CAM_SWING;
     const want = focus - CAM_LEAD * viewW;
     const camBefore = camX;
     if (s.mode !== 'dead') camX += (want - camX) * (1 - Math.exp(-dt * 5));
+    // The monkey never leaves the screen sideways.
+    if (s.mode === 'vine' || s.mode === 'flight' || s.mode === 'stretch') camX = clamp(camX, body.x - (viewW - CAM_EDGE_SIDE), body.x - CAM_EDGE_SIDE);
     if (dt > 0) camV += ((camX - camBefore) / dt - camV) * (1 - Math.exp(-dt * 6));
     for (const [id, v] of vineSwing) {
       v.w += (-22 * Math.sin(v.a) - 2.2 * v.w) * dt;
@@ -787,7 +949,7 @@ export function createRenderer(canvas, assets) {
     // How hard the river is rising: a little while it creeps or holds under a dawdling monkey, all the way in a flood.
     const climbing = dt > 0 ? (s.rise - lastRise) / dt : 0;
     lastRise = s.rise;
-    const wantSurge = s.mode === 'vine' && s.dawdling ? clamp(0.3 + climbing / 1.2, 0.3, 1) : 0;
+    const wantSurge = (s.mode === 'vine' || s.mode === 'stretch') && s.dawdling ? clamp(0.3 + climbing / 1.2, 0.3, 1) : 0;
     surge += (wantSurge - surge) * (1 - Math.exp(-dt * 5));
     // A flood throws up spray all along its edge.
     if (surge > 0.55) {
@@ -805,19 +967,30 @@ export function createRenderer(canvas, assets) {
       ctx.strokeStyle = 'rgba(255,210,63,0.55)';
       ctx.setLineDash([0.12 * S, 0.2 * S]);
       ctx.lineWidth = 0.05 * S;
-      ctx.beginPath(); ctx.moveTo(sx(s.bestDist), 0); ctx.lineTo(sx(s.bestDist), sy(s.p.riverY)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx(s.bestDist), 0); ctx.lineTo(sx(s.bestDist), Math.min(H, sy(s.p.riverY))); ctx.stroke();
       ctx.setLineDash([]);
       text('furthest', sx(s.bestDist), sy(s.p.riverY) - 0.35 * S, 0.3 * S, COL.hand);
     }
+    const alive = s.mode === 'vine' || s.mode === 'flight' || s.mode === 'stretch';
+    // The pose comes first: a held vine is drawn to where the gripping limb is drawn.
+    if (alive) updateVis(s, dt);
     for (const vine of s.vines) {
-      if (vine.y > 0 && vine.x - camX > -5 && vine.x - camX < viewW + 5) drawBough(vine);
+      if (vine.x - camX < -5 || vine.x - camX > viewW + 5) continue;
+      const layer = Math.floor(vine.y / STOREY + 1e-9) * STOREY;
+      if (vine.y - layer > 0.01) drawBough(vine, layer);
     }
     for (const vine of s.vines) {
       if (vine.x - camX < -5 || vine.x - camX > viewW + 5) continue;
-      const held = s.mode === 'vine' && s.cur === vine;
-      drawVine(vine, held ? s.theta : vineSwing.get(vine.id)?.a || 0, held, s);
+      let hold = null;
+      if (s.mode === 'vine' && s.cur === vine) hold = { grip: vis.limbs[s.limb], slack: clamp(s.theta * 0.35 - s.omega * 0.1, -1, 1), lean: s.theta, ext: 0 };
+      const end = s.mode === 'stretch' ? s.pair.find((e) => e.vine === vine) : null;
+      if (end) {
+        const g = vis.limbs[end.limb];
+        hold = { grip: g, slack: 0, lean: Math.atan2(g.x - vine.x, g.y - vine.y), ext: end.ext };
+      }
+      drawVine(vine, hold ? 0 : vineSwing.get(vine.id)?.a || 0, hold, s);
     }
-    drawCanopy();
+    drawLeafLayers();
     drawFlies(s);
     if (ui.aim && s.mode === 'vine') {
       ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -825,8 +998,8 @@ export function createRenderer(canvas, assets) {
         ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 0.05 * S, 0, 7); ctx.fill();
       }
     }
-    if (s.mode === 'vine' || s.mode === 'flight') {
-      updateVis(s, dt);
+    if (s.mode === 'stretch') drawThrow(s);
+    if (alive) {
       drawTrail(s, dt);
       drawMonkey(s);
     } else {
@@ -878,5 +1051,8 @@ export function createRenderer(canvas, assets) {
     drawHud(s, ui, dt);
   }
 
-  return { resize, onEvent, draw, setPalette };
+  /** Where the camera is, for scripted checks: world to screen is x: (x - camX) * S, y: anchorPx + (y - camY) * S. */
+  const view = () => ({ W, H, S, camX, camY, anchorPx });
+
+  return { resize, onEvent, draw, setPalette, view };
 }

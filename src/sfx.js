@@ -71,6 +71,20 @@ export function play(e) {
     tone({ type: 'sine', from: f * 2, dur: 0.12, gain: 0.1 });
     if (e.limb >= 2) tone({ type: 'sine', from: 150, to: 55, dur: 0.16, gain: 0.35 });
     if (e.kept < 0.75) noise({ dur: 0.08, gain: 0.3 * (1 - e.kept), from: 500, to: 150 });
+    // Two vines taken at once: they creak as they take the monkey's speed up, lower and longer the faster it came.
+    if (e.stretch) {
+      const hard = Math.min(1, e.speed / 16);
+      tone({ type: 'sawtooth', from: 190 - 60 * hard, to: 95 - 30 * hard, dur: 0.2 + 0.1 * hard, gain: 0.12 + 0.1 * hard });
+      noise({ dur: 0.16, gain: 0.1, from: 300, to: 900, q: 2 });
+    }
+  } else if (e.type === 'fling') {
+    // Thrown by the two vines: a twang that climbs, higher the faster the throw.
+    const hard = Math.min(1, e.speed / 16);
+    tone({ type: 'triangle', from: 140 + 80 * hard, to: 560 + 500 * hard, dur: 0.22, gain: 0.26 });
+    tone({ type: 'sine', from: 90, to: 60, dur: 0.12, gain: 0.3 });
+    noise({ dur: 0.2, gain: 0.1 + 0.08 * hard, from: 800, to: 3400, q: 0.8 });
+  } else if (e.type === 'settle') {
+    tone({ type: 'sine', from: 260, to: 200, dur: 0.14, gain: 0.1 });
   } else if (e.type === 'release') {
     noise({ dur: 0.18, gain: 0.07, from: 700, to: 2600, q: 0.8 });
   } else if (e.type === 'kick') {
