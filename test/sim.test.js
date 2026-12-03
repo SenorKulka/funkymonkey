@@ -292,9 +292,12 @@ test('the river rises under a monkey that dawdles on one vine, and drops back wh
   press(again);
   run(again, (g) => g.tops >= 2);
   const held = again.cur;
+  drain(again);
   flying(again, { x: held.x - 0.3, y: 3 }, { x: 0.5, y: 0 });
   step(again);
   assert.ok(again.cur === held && again.dawdling && again.swings === 3);
+  // And a swing spent that way is counted out loud like any other: one to go.
+  assert.deepEqual(drain(again).filter((e) => e.type === 'warn').map((e) => e.left), [1]);
   // The river cannot reach a vine of the storey above, and never rises under one. What ends a wait up there is the
   // monkey's grip: after as many forward swings as the river allows below, it slips at the top of a swing and falls.
   const up = started();
@@ -373,14 +376,15 @@ test('the stretch: a springy vine throws a falling monkey back with the speed it
 
   // A catapult, as the jungle grows it: two vines drawn back to one knot, and stretched already.
   // Flown into with the thumb down, anywhere near the knot: the lead hand takes the vine further on, the last foot the nearer one.
-  const into = () => {
-    const c = started(5);
+  // (`seed`: which jungle. `dir`: flown into forwards, or backwards from beyond it.)
+  const into = (seed = 5, dir = 1) => {
+    const c = started(seed);
     const first = walkTo(c, (v) => v.kind === 'sling');
     const second = c.vines.find((v) => v.id === first.mate);
     const knot = tipOf(first);
     assert.ok(second.x > first.x && second.lean > first.lean && second.mate === first.id);
     assert.ok(Math.hypot(knot.x - tipOf(second).x, knot.y - tipOf(second).y) < 1e-6, 'both vines end at the knot');
-    flying(c, { x: knot.x - 2.2, y: knot.y - 0.9 }, { x: 9, y: 2.5 });
+    flying(c, { x: knot.x - 2.2 * dir, y: knot.y - 0.9 }, { x: 9 * dir, y: 2.5 });
     press(c);
     const taken = run(c, (g) => g.mode !== 'flight', 1).find((e) => e.type === 'catch');
     assert.ok(c.mode === 'stretch' && c.cocked && taken.stretch && taken.sling);
@@ -399,6 +403,7 @@ test('the stretch: a springy vine throws a falling monkey back with the speed it
   run(c, (g) => !slingReady(g), 1);
   run(c, (g, ev) => ev.some((e) => e.type === 'taut'), 2);
   assert.ok(c.stretchT > c.p.slingRock);
+  // (It is let go of here on the ring itself, the earliest and weakest throw the ring allows.)
   // Letting go cuts it loose. The vines throw the monkey forward and up with what they stored, about the speed a
   // monkey at rest is promised, and it flies once they are slack: no second let-go is needed.
   lift(c);
@@ -421,10 +426,37 @@ test('the stretch: a springy vine throws a falling monkey back with the speed it
   run(soon, (g) => g.mode === 'flight', 1);
   run(soon, (g) => g.vel.y >= 0, 2);
   assert.ok(soon.pos.y > 0 && soon.vel.x > 5, `topped out at ${soon.pos.y.toFixed(1)}`);
-  // Never let go of, it throws nobody: the river is its clock too, gives its warnings, and floods.
+  // The road suits every let-go the ring allows, in other jungles too, and the throw is the same whichever way
+  // the monkey came to the catapult: every monkey is thrown from the same place by the knot.
+  const onRing = (seed, dir) => {
+    const { c: g, second: far } = into(seed, dir);
+    run(g, (x, ev) => ev.some((e) => e.type === 'taut'), 1);
+    lift(g);
+    run(g, (x) => x.mode === 'flight', 1);
+    const vel = { ...g.vel };
+    run(g, (x) => x.pos.y < -1.5, 2);
+    press(g);
+    run(g, (x) => x.mode !== 'flight', 3);
+    assert.ok(g.mode === 'vine' && g.cur === g.vines.find((v) => v.up && !v.liana && v.x > far.x), `jungle ${seed}: the ring's throw misses the road`);
+    return vel;
+  };
+  for (const seed of [22, 7]) onRing(seed, 1);
+  const fore = onRing(5, 1);
+  const aft = onRing(5, -1);
+  assert.ok(Math.hypot(fore.x - aft.x, fore.y - aft.y) < 1e-9);
+  // Vines too weak to throw the monkey clear (the sliders turned right down while it hangs there) still let it go:
+  // the throw has its time, and then the monkey flies with the speed it has.
+  const weak = into().c;
+  Object.assign(weak.p, { stretchPeriod: 1.2, slingPower: 8, period: 1 });
+  lift(weak);
+  run(weak, (g) => g.mode === 'flight', 1);
+  // Never let go of, it throws nobody: the river is its clock too. It counts its warnings out, three, two, one,
+  // and only then floods.
   const stuck = into().c;
   const drowned = run(stuck, (g) => g.mode === 'dead', 20);
-  assert.ok(!drowned.some((e) => e.type === 'fling') && drowned.some((e) => e.type === 'warn') && drowned.some((e) => e.type === 'rise' && e.flood));
+  assert.ok(!drowned.some((e) => e.type === 'fling'));
+  assert.deepEqual(drowned.filter((e) => e.type === 'warn').map((e) => e.left), [3, 2, 1]);
+  assert.ok(drowned.findIndex((e) => e.type === 'rise' && e.flood) > drowned.findLastIndex((e) => e.type === 'warn'));
   assert.equal(drowned.at(-1).cause, 'swept');
   // Scripted players that simply hold and go are thrown by every catapult, take the high roads and get through.
   // One that reacts late gets up there too.
@@ -572,6 +604,8 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
     assert.ok(roads.length >= 8 && roads.every((v) => v.y >= -STOREY && v.y <= -STOREY + 5 && v.lean > 0), `${roads.length} vines on high roads`);
   }
   assert.ok(lianaCount >= 2 && springyCount >= 2, `${lianaCount} lianas, ${springyCount} springy vines`);
+  // With every slider where it starts, springy vines do turn up (they are few: this jungle's first is 143 BL in).
+  assert.ok(walkTo(started(12), (v) => v.kind === 'bungee').extra);
   // With the sliders for them at nothing, there are no catapults and nothing hangs upstairs. A catapult too weak
   // to throw a monkey through the canopy starts no road, so it is not hung either.
   // (Roads turned off by themselves take the catapults with them: a catapult always starts a road.)
