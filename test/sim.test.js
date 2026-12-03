@@ -399,7 +399,7 @@ test('the stretch: a springy vine throws a falling monkey back with the speed it
   assert.ok(road.length >= 2 && road.every((v) => v.y <= -STOREY + 5 && v.lean > 0), `${road.length} vines upstairs`);
   press(c);
   const high = run(c, (g) => g.mode !== 'flight', 3).find((e) => e.type === 'catch');
-  assert.ok(c.mode === 'vine' && c.cur.up && high.up, 'the throw reaches the first vine of the road');
+  assert.ok(c.mode === 'vine' && high.up && c.cur === road[0], 'the throw reaches the first vine of its road');
   // A grab up there scores double.
   assert.equal(high.points, Math.round(c.cur.x - second.x) * high.mult * 2);
   // Scripted players that simply hold and go are thrown by every catapult, take the high roads and get through.
@@ -467,7 +467,7 @@ test('a rotten vine allows one swing back, then snaps and drops the monkey', () 
 
 test('the jungle varies its vines, heights and gaps, and never asks for a gap a full swing cannot cross', () => {
   let lianaCount = 0;
-  for (const tweak of [{}, { pumpMax: 60 }, { gapStart: 1, gapEnd: 1, gapJitter: 0.5 }, { lenMin: 2.4, boughMax: 3 }]) {
+  for (const tweak of [{}, { pumpMax: 60 }, { gapStart: 1, gapEnd: 1, gapJitter: 0.5 }, { lenMin: 2.4, boughMax: 3 }, { riverY: 6, boughMax: 3 }]) {
     const p = { ...defaultParams(), ...tweak };
     const s = started(11, p);
     s.safe = false; // thumb up and nothing grabbed: the monkey is only carried along
@@ -499,7 +499,9 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
         assert.ok(tipOf(b).x - a.x <= fairGap(p, a, b) + 1e-9, where);
         assert.ok(fairGap(p, a, b) < maxReachableGap(p, MIN_RADIUS, tipOf(b).y - a.y));
         // and such a swing does meet it, however it leans; nor is it so close and high that a grip at the tip must fly under it.
-        if (a.kind !== 'rotten') assert.ok(canReach(p, a, MIN_RADIUS, b, gap) && canReach(p, a, a.len + HANG, b, gap), `high and low grip: ${where}`);
+        // (After a rotten vine, which allows one swing back, by a swing that much smaller.)
+        const swing = a.kind === 'rotten' ? p.pumpMax - 10 : p.pumpMax;
+        assert.ok(canReach(p, a, MIN_RADIUS, b, gap, swing) && canReach(p, a, a.len + HANG, b, gap, swing), `high and low grip: ${where}`);
         // A monkey hanging by a foot kicks as it goes, so its full swing can carry too far:
         // some swing up to a full one must still get it there, from the highest grip and the lowest.
         const top = a.kind === 'rotten' ? p.pumpMax - 10 : p.pumpMax;
@@ -529,7 +531,10 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
     const tied = vines.filter((v) => v.lean > 0.1).length;
     assert.ok(tied > vines.length * 0.4 && vines.some((v) => v.lean === 0) && vines.some((v) => v.lean < 0), `${tied} of ${vines.length} tied back`);
     // Catapults come every so often, and springy vines only as extras: never on the way a monkey has to go.
-    assert.ok(vines.filter((v) => v.kind === 'sling').length >= 4);
+    // Every catapult starts a high road: its second vine is followed by vines of the storey above.
+    const firsts = vines.filter((v) => v.kind === 'sling' && v.mate > v.id);
+    assert.ok(firsts.length >= 4);
+    for (const v of firsts) assert.ok([...ups.values()].some((u) => !u.liana && u.x > v.x && u.x < v.x + 25), `no road after the catapult at ${v.x.toFixed(0)}`);
     assert.ok(vines.some((v) => v.kind === 'bungee') && vines.every((v) => v.kind !== 'bungee' || (v.extra && v.lean === 0)));
     // The storey above: lianas from the leaf layer over the canopy that reach down into the first storey, and
     // high roads whose vines hang from that layer or from boughs under it. Fireflies lie along the ways up there.
@@ -541,10 +546,13 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
     assert.ok(roads.length >= 8 && roads.every((v) => v.y >= -STOREY && v.y <= -STOREY + 5 && v.lean > 0), `${roads.length} vines on high roads`);
   }
   assert.ok(lianaCount >= 2, `${lianaCount} lianas`);
-  // With the sliders for them at nothing, there are no catapults and nothing hangs upstairs.
-  const plain = started(11, { ...defaultParams(), slingEvery: 0, roadLen: 0 });
-  walkTo(plain, (v) => v.x > 600);
-  assert.ok(plain.vines.every((v) => !v.up && v.kind !== 'sling') && plain.flies.every((f) => !f.up));
+  // With the sliders for them at nothing, there are no catapults and nothing hangs upstairs. A catapult too weak
+  // to throw a monkey through the canopy starts no road, so it is not hung either.
+  for (const off of [{ slingEvery: 0, roadLen: 0 }, { slingPower: 8 }]) {
+    const plain = started(11, { ...defaultParams(), ...off });
+    walkTo(plain, (v) => v.x > 600);
+    assert.ok(plain.vines.every((v) => v.kind !== 'sling') && plain.vines.every((v) => !v.up || off.slingPower));
+  }
   // A player who simply holds and goes gets through every jungle tried.
   for (const seed of [1, 2, 3, 4, 5]) assert.equal(runBot({ grab: 'early', vines: 60, seed }).dead, false, `jungle ${seed}`);
 });

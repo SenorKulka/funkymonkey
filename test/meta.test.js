@@ -41,11 +41,6 @@ test('missions that count within a run: grabs in a row, and a vine grabbed after
   assert.deepEqual(onEvent(meta, { type: 'catch', streak: 1 }, game()), []);
   onEvent(meta, { type: 'skip' }, game());
   assert.equal(onEvent(meta, { type: 'catch', streak: 1 }, game())[0].reward, 25);
-  // Then the storey above: a throw by a catapult, and after a run of distance, grabs above the canopy.
-  assert.equal(mission(meta, game()).text, 'Be thrown by a catapult');
-  assert.deepEqual(onEvent(meta, { type: 'catch', streak: 1 }, game({ throws: 1, dist: 120 })).map((d) => d.reward), [25, 30]);
-  assert.equal(mission(meta, game({ ups: 2 })).text, 'Grab 3 vines above the canopy in one run');
-  assert.equal(mission(meta, game({ ups: 2 })).have, 2);
   // Past the end of the ladder there is always another mission, further than the last.
   assert.ok(missionAt(40).target > missionAt(39).target);
 });
@@ -65,5 +60,18 @@ test('the jar buys limb colours, once, and what is saved comes back', () => {
   const back = createMeta(JSON.parse(JSON.stringify(snapshot(meta))));
   assert.deepEqual(snapshot(back), snapshot(meta));
   // Rubbish in storage falls back to a fresh start.
-  assert.deepEqual(snapshot(createMeta({ jar: 'x', owned: ['nope'], palette: 'nope' })), { jar: 0, mission: 0, owned: ['classic'], palette: 'classic' });
+  assert.deepEqual(snapshot(createMeta({ jar: 'x', owned: ['nope'], palette: 'nope' })), { jar: 0, mission: 0, owned: ['classic'], palette: 'classic', ladder: 2, tail: 0 });
+  // A save from the first ladder, of 14 missions, keeps its place: nothing it has done is asked for again.
+  const mid = createMeta({ jar: 5, mission: 6 });
+  assert.equal(mission(mid, game()).text, 'Catch 2 gold fireflies in one run');
+  // One that had gone past the end of that ladder (two distance missions done, "Travel 500" in hand) gets the
+  // missions of the storey above, which are new to it, and then goes on from the distance it had reached.
+  const far = createMeta({ jar: 5, mission: 16 });
+  assert.equal(mission(far, game()).text, 'Be thrown by a catapult');
+  assert.deepEqual(onEvent(far, { type: 'catch', streak: 1 }, game({ throws: 1, ups: 2 })).map((d) => d.reward), [30]);
+  assert.deepEqual([mission(far, game({ ups: 2 })).text, mission(far, game({ ups: 2 })).have], ['Grab 3 vines above the canopy in one run', 2]);
+  onEvent(far, { type: 'catch', streak: 1 }, game({ ups: 10 }));
+  assert.equal(mission(far, game()).text, 'Travel 500 in one run');
+  // Saved again and loaded, it is where it was.
+  assert.equal(mission(createMeta(JSON.parse(JSON.stringify(snapshot(far)))), game()).text, 'Travel 500 in one run');
 });

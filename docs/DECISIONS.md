@@ -63,13 +63,14 @@ The scripted player that holds early and lets go as soon as it can keeps 91% of 
 ### The catapult
 
 - **What it is.** Two golden vines hung 2 BL apart and drawn back to one knot, 4.6 BL below where they hang from. Both are stretched already. A thread holds the knot to a root in the river.
-- **How it is taken.** Fly in with the thumb down: any limb that reaches either vine within 2.2 BL of the knot takes both. The lead hand takes the vine further on, the last foot the nearer one. So the window is that of an ordinary grab, not a tenth of a second.
+- **How it is taken.** Fly in with the thumb down: any limb that reaches either vine within 2.2 BL of the knot (`slingHold`) takes both. The lead hand takes the vine further on, the last foot the nearer one. So the window is that of an ordinary grab, not a tenth of a second.
 - **What it does.** The grab springs it. The vines pull the monkey towards where they hang from, which is forward and up, and go slack. Letting go keeps the velocity the monkey has at that moment, plus the push (1.5 BL/s).
   - It stores the speed a monkey at rest would get (`slingPower`, 19 BL/s), as energy on top of what the monkey brings. A monkey in at 11 BL/s goes out at about 21, at 57° up, and rises 7 BL: through the canopy into the storey above.
   - A slow monkey gains most: energy adds, speed does not.
 - **When to let go.** From the moment the vines go slack (about 0.12 s after the grab) until they pull tight again on the far side (about 0.4 s). Holding on past that is not a death: the vines yank the monkey back, the bounce dies, and it is left hanging from the further vine, as after any stretch.
 - **Afterwards** its two vines hang straight and are two ordinary vines. The jungle goes on from the further one, with the usual promises.
-- **Where.** On the way the monkey has to go, about every 14 vines (`slingEvery`), from the sixth vine on, never next to a rotten vine. A catapult that the vine before cannot reach fairly is left out.
+- **Where.** On the way the monkey has to go, about every 14 vines (`slingEvery`), from the sixth vine on, never next to a rotten vine. A catapult that the vine before cannot reach fairly is left out. So is one whose throw starts no high road (section 4b): with its power turned right down, or the roads turned off, there are no catapults.
+- **Its other numbers** (how far apart its vines hang, where the knot is) are fixed shapes, kept with the jungle's other shapes at the top of `src/sim.js`, not on sliders.
 - **Why this is still real momentum.** The speed is stored in vines that are visibly drawn tight, and given by a visible event, as the rules of the first brief ask. It is the same idea as a vine tied back (section 4), with a spring in place of height.
 - **The shape was chosen by measuring the throw.** With the knot 2 BL behind the nearer vine the throw came out at 16 to 36° up and topped out at the canopy line, mostly forward at 23 BL/s. With the knot almost under the nearer vine (0.2 BL behind) it comes out at 49 to 61° up.
 
@@ -129,13 +130,16 @@ How it was checked: with the river on, every scripted player has exactly the res
 - **Rotten vines, from vine 10:** one swing back, no more. It flashes on the second forward swing and snaps at the top of it. Never two in a row.
   - **Always the top of a forward swing** (fixed in the fifth pass). The rule used to count turns of the swing, so a monkey that took hold almost at a standstill, at the back of the swing, had the vine snap at the back. That dropped it onto the vine before, facing a stump and a gap twice as wide as any swing can cross: stuck for ever. A scripted patient player found it. It now counts forward swings.
 - **A third guarantee for every pair of vines** (fifth pass): a monkey hanging by a foot kicks as it lets go, so its full swing can carry it too far. Some swing, up to a full one, must still get it to the next vine from the highest grip and from the lowest. The jungle already met this in every case tried (22,000 pairs over four sets of sliders), so the generator did not change; the test now checks it.
-- Scripted players: the early, late and patient-early ones get through all 40 jungles tried, 120 vines each. Nobody gets stuck. See section 8.
+- **The last resort** (eighth pass). A vine that fails the guarantees is drawn again, up to seven times; the eighth hangs straight and as low as a vine can. That one used to be taken unchecked. It now takes the gap nearest the one wanted that both grips can cross. With several sliders at their far ends at once there may be none, and then the gap wanted stands: the guarantees are promised for the sliders' usual ranges, not for every corner of them.
+- **A bough never droops so low** that the shortest vine (2.8 BL) would reach the river from it. With the river slider at 6 it used to.
+- Scripted players: nobody gets stuck. See section 8 for how each fares.
 
 ## 4b. The storey above (eighth pass)
 
 - **Leaf layers hang a storey apart** (`STOREY`, 9 BL): the canopy at y = 0, then 9 and 18 BL above it. **Nothing above the first storey is solid, and nothing there is promised.** The first storey's promises are the only ones, and letting go anywhere above leads back down to it.
 - **High roads.** A run of 2 to 5 vines (`roadLen`) hung from the leaf layer above the canopy, or from boughs up to 4.5 BL under it, all tied back. Each vine is hung where the flight off the one before comes down: the jungle works that flight out (one forward swing, let go 10° before its top) and hangs the next vine with its end 1 to 1.8 BL under it.
-  - A road starts at every catapult, where three throws are worked out (a slow, a middling and a fast monkey), and at a liana.
+  - A road starts at every catapult, and at a liana. At a catapult four throws are worked out: a slow, a middling and a fast monkey that flew into the knot, and one that fell onto it. The first vine of the road suits the middling throw, and all four where a vine can be found that does.
+  - **A monkey that takes the catapult some other way is thrown some other way, and can miss the road.** The independent review found one: a late hold that came down on the knot at (4.8, 6.3) BL/s. The fourth throw was added for it. The scripted late-reacting player starts a road on about three throws in five.
   - **Its gaps suit that one flight, not every flight,** and it ends in the air. So a monkey up there comes down sooner or later. This is the brief's "sparser, and no promise of a next vine".
   - **The last vine of a road hangs low,** from a long bough, so the fall from the end of the road is a short one.
   - Fireflies lie all along the way: up to five on each flight, against three below.
@@ -143,6 +147,7 @@ How it was checked: with the river on, every scripted player has exactly the res
   - **It does not throw the monkey a storey up by itself.** A vine can only be tied back as far as its end still hangs in reach, and that is not far enough: the first swing tops out about level with the canopy. Only the catapult throws higher.
 - **A grab up there scores double.**
 - **The river cannot reach a vine of the storey above,** and does not rise under one. What ends a wait up there is the monkey's grip: after as many forward swings as the river allows below (four), and two full ones to leave on, it slips at the top of the swing and falls. This is the answer the sixth pass left open.
+  - Water that has already risen is still water. A monkey that dawdled below and then takes a liana low down, while the river is still dropping back, can be swept off it.
 - **Coming down is the risk.** A monkey that misses a road falls 7 BL or more and crosses the first storey fast. See section 8 for what that costs a player who reacts late.
 - **Tried and taken out: a brake of leaves.** Slowing a fall through the canopy to 7 BL/s spoiled the planned flights that cross the canopy line on their way to a low road vine: the early player finished 25 runs of 40, down from 39.
 - The debug tall vines of the sixth pass are gone, with their slider.
@@ -153,18 +158,18 @@ How it was checked: with the river on, every scripted player has exactly the res
 - **A grab in the storey above scores double** (eighth pass). A liana counts from where its end hangs, not from where it hangs from.
 - **A grab scores the distance gained, times the multiplier.** Each grab in a row on a vine further on raises the streak: ×2 at 2, up to ×5 at 8. Swinging back to build speed, going back to an earlier vine, a skip, or a snapped vine ends it.
 - **Fireflies** hang along a flight that really does reach the next vine. Each is worth 3 times the multiplier; a gold one 10 times. The dice are thrown for 60% of gaps; a set is laid only where such a flight exists, which comes to about 47% of gaps.
-- **Two lines of fireflies** (fifth pass). The **high line** lies along a flight off a full, high swing: the patient player's flight. A player in flow lets go early and flat and flies under those arcs: the fast scripted player took 14% of the fireflies it passed. So for a monkey in flow the jungle lays most sets along the **fast line** instead: the flattest flight that gets from one vine to the next at the speed the monkey has really been leaving vines at.
+- **Two lines of fireflies** (fifth pass). The **high line** lies along a flight off a full, high swing: the patient player's flight. A player in flow lets go early and flat and flies under those arcs: the fast scripted player took 14% of the fireflies it passed. So for a monkey in flow the jungle lays most sets along the **fast line** instead: since the eighth pass, the flight the monkey has really been making (as far down the vine as it has been taking hold, let go as far round the swing as it has been letting go, at the speed it has been leaving at).
   - The jungle grows about 40 BL ahead, so it uses the streak the monkey has when that stretch is made: no fast sets until 3 grabs in a row, then more, up to 80% of sets at 8 in a row (the top multiplier).
   - "The speed it has been leaving at" is a running average over the last few let-goes. A fixed speed would suit only one kind of player: at 10 BL/s a monkey drops 1.3 BL further over a 5 BL gap than at 13 BL/s, which is more than a firefly's reach.
-  - A fast set suits a let-go at the flattest angle that reaches, or up to 6° later, so the sets are not all on one line.
-  - Result: the fast player takes 54% of the fireflies it passes (66% of those on the fast line), about 0.35 a vine. The patient player takes 69%, about 0.33 a vine, as before: its own line is untouched because it is never in flow for long. In the page itself, where the scripted player can only act once a frame, the fast player took 53%.
+  - A fast set suits a let-go within 2° of the monkey's habit, so the sets are not all on one line. If that flight misses the next vine, the set is laid for the nearest let-go within 12° that gets there. (Until the eighth pass it was the flattest let-go that reaches, or up to 6° later: on tied-back vines that is the flight that sinks.)
+  - Result, in the fifth pass: the fast player took 54% of the fireflies it passed (66% of those on the fast line), the patient player 69%. Section 8 has the eighth pass's numbers.
   - The vines of a jungle never depend on how it is played: both dice are thrown whichever line is laid.
 - **Best score** is kept on the device. The furthest distance reached is drawn in the jungle as a dotted yellow line.
 
 ## 5b. A reason to come back
 
 - **The jar.** Every firefly caught goes in a jar that is kept on the device: 1 for a plain one, 3 for a gold one.
-- **Missions,** one at a time, on a ladder of 17 and then for ever (travel further each time). Examples: grab 5 vines in one run, grab 4 in a row, skip off the river and then grab a vine, be thrown by a catapult, grab 3 vines above the canopy, catch 2 gold fireflies. A mission pays fireflies into the jar the moment it is met, and the next one counts what the run has already done. The mission in hand shows on the title screen, at the top left during a run, and under the score after a fall.
+- **Missions,** one at a time, on a ladder of 17 and then for ever. The three of the eighth pass are on the end of the ladder, because a saved place on it is a number: a save from the ladder of 14 keeps its place, and one that had gone past its end gets the new three and then goes on from the distance it had reached (travel further each time). Examples: grab 5 vines in one run, grab 4 in a row, skip off the river and then grab a vine, be thrown by a catapult, grab 3 vines above the canopy, catch 2 gold fireflies. A mission pays fireflies into the jar the moment it is met, and the next one counts what the run has already done. The mission in hand shows on the title screen, at the top left during a run, and under the score after a fall.
 - **Colours.** The jar buys colours for the monkey's hands and feet: four sets at 60, 120, 200 and 300 fireflies. The ✦ button (between runs only, so it cannot be hit by mistake) opens the jar.
 - A scripted run of 26 vines put 75 in the jar, so the first set comes after one or two decent runs.
 
@@ -274,11 +279,11 @@ A run ends by finishing 120 vines, by a fall (`fell`, `fell from above`, `snap` 
 | late | 4.5 BL/s | 9.4 BL/s | 8.5 BL/s, 39 finished, 27% above |
 | low | 3.8 BL/s | 6.7 BL/s | 8.6 BL/s, 33 finished, 30% above |
 | early, patient | 2.6 BL/s | 3.9 BL/s | 3.9 BL/s, 38 finished, 21% above |
-| sloppy | 45 grabs, 5.1 BL/s, score 774 | 57 grabs, 7.5 BL/s, score 1,917 | about 40 grabs, 7.3 BL/s, score about 2,000 |
+| sloppy | 45 grabs, 5.1 BL/s, score 774 | 57 grabs, 7.5 BL/s, score 1,917 | 42 grabs, 7.4 BL/s, score 2,167 |
 
 - **Nobody is stuck,** and the player who never lets go is swept off after 10.4 s.
 - **Tied-back vines help every player,** and most the ones who are late or low.
-- **The catapult costs the late-reacting player a third of its run** (57 grabs down to about 40), because the fall back from upstairs is long. It still ends up where it was on straight vines, half as fast again and with more than twice the score. Lianas and springy vines cost it nothing (61 grabs with both and no catapults).
+- **The catapult costs the late-reacting player a quarter of its run** (57 grabs down to 42), because the fall back from upstairs is long. It still ends up where it was on straight vines, half as fast again and with more than twice the score. Lianas and springy vines cost it nothing (61 grabs with both and no catapults).
 - The early player takes about 11 high roads a run and makes a third of its grabs upstairs. Keeping to the first storey it is as safe as it was (37 of 40) and slower (9.7 BL/s).
 - Catapults: in at 11.2 BL/s, out at 20.6, 57° up, rising 7.2 BL. Springy vines: in at 12.1, out at 12.1, rising 0.9 BL.
 - **Fireflies,** with no catapults and nothing upstairs: the early player takes 50% of those it passes (57% of the fast line), the late player 61%, the patient one 77%. With everything on, a player flies over much of the first storey and takes about 30 upstairs in 60 vines.

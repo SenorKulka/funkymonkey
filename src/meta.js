@@ -34,9 +34,7 @@ const LADDER = [
   ['flies', 6, 15],
   ['streak', 4, 20],
   ['save', 1, 25],
-  ['sling', 1, 25],
   ['dist', 100, 30],
-  ['up', 3, 35],
   ['gold', 2, 30],
   ['streak', 8, 40],
   ['score', 500, 40],
@@ -44,15 +42,24 @@ const LADDER = [
   ['dist', 200, 60],
   ['streak', 12, 60],
   ['gold', 5, 60],
-  ['up', 10, 70],
   ['score', 1500, 80],
+  // Added with the storey above. New missions go on the end: a saved place on the ladder is a number, and
+  // putting one in the middle would hand a player missions they have already done.
+  ['sling', 1, 30],
+  ['up', 3, 40],
+  ['up', 10, 70],
 ];
+const LADDER_NO = 2; // which ladder a save was made on. The first had 14 missions.
+const FIRST_LADDER = 14;
 
-/** Mission number `i`, counted from 0. Past the end of the ladder the missions go on for ever, further each time. */
-export function missionAt(i) {
+/**
+ * Mission number `i`, counted from 0. Past the end of the ladder the missions go on for ever, further each time.
+ * `tail`: how many of those a player had already done on a shorter ladder; they are not asked for again.
+ */
+export function missionAt(i, tail = 0) {
   const [kind, target, reward] = i < LADDER.length
     ? LADDER[i]
-    : ['dist', 300 + 100 * (i - LADDER.length), 80 + 10 * (i - LADDER.length)];
+    : ['dist', 300 + 100 * (i - LADDER.length + tail), 80 + 10 * (i - LADDER.length + tail)];
   return { kind, target, reward, text: KINDS[kind].text(target) };
 }
 
@@ -61,9 +68,18 @@ const newRun = () => ({ peakStreak: 0, saves: 0, skipped: false });
 export function createMeta(saved = {}) {
   const owned = Array.isArray(saved.owned) ? saved.owned.filter((id) => PALETTES.some((p) => p.id === id)) : [];
   if (!owned.includes('classic')) owned.unshift('classic');
+  let place = Math.max(0, Math.floor(Number(saved.mission) || 0));
+  let tail = Math.max(0, Math.floor(Number(saved.tail) || 0));
+  // A save from the first ladder that had gone past its end: the player gets the missions added since, and then
+  // goes on from the distance they had reached.
+  if (saved.ladder !== LADDER_NO && place > FIRST_LADDER) {
+    tail = place - FIRST_LADDER;
+    place = FIRST_LADDER;
+  }
   return {
     jar: Math.max(0, Math.floor(Number(saved.jar) || 0)),
-    mission: Math.max(0, Math.floor(Number(saved.mission) || 0)),
+    mission: place,
+    tail,
     owned,
     palette: owned.includes(saved.palette) ? saved.palette : 'classic',
     run: newRun(),
@@ -72,7 +88,7 @@ export function createMeta(saved = {}) {
 
 /** The part of the state worth saving. */
 export function snapshot(meta) {
-  return { jar: meta.jar, mission: meta.mission, owned: meta.owned, palette: meta.palette };
+  return { jar: meta.jar, mission: meta.mission, owned: meta.owned, palette: meta.palette, ladder: LADDER_NO, tail: meta.tail };
 }
 
 export function palette(meta) {
@@ -81,7 +97,7 @@ export function palette(meta) {
 
 /** The current mission with its progress in this run: { text, have, target, reward }. */
 export function mission(meta, game) {
-  const m = missionAt(meta.mission);
+  const m = missionAt(meta.mission, meta.tail);
   return { ...m, have: Math.min(m.target, KINDS[m.kind].have(meta.run, game)) };
 }
 
