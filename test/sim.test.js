@@ -392,6 +392,13 @@ test('the stretch: a catapult holds the monkey and throws it into the storey abo
   Object.assign(weak.p, { stretchPeriod: 1.2, slingPower: 8, period: 1 });
   lift(weak);
   run(weak, (g) => g.mode === 'flight', 1);
+  // The power slider tells on a catapult that already holds the monkey: turned down, the same let-go on the ring is a far weaker throw.
+  const tame = into().c;
+  tame.p.slingPower = 8;
+  run(tame, (g, ev) => ev.some((e) => e.type === 'taut'), 1);
+  lift(tame);
+  run(tame, (g) => g.mode === 'flight', 1);
+  assert.ok(Math.hypot(tame.vel.x, tame.vel.y) < 9, `thrown at ${tame.vel.x.toFixed(1)}, ${tame.vel.y.toFixed(1)}`);
   // Never let go of, it throws nobody: the river is its clock too. It counts its warnings out, three, two, one,
   // and only then floods.
   const stuck = into().c;
@@ -427,21 +434,33 @@ test('the stretch: a catapult holds the monkey and throws it into the storey abo
   assert.deepEqual(rings.map((e) => e.bounce), [0, 1, 2]);
   assert.ok(rings[0].draw < rings[1].draw - 0.1 && rings[1].draw < rings[2].draw - 0.1 && !rings[0].sling);
   // Let go at the top of the third bounce, it is thrown forward and up with all the vine stores, and flies by itself.
+  const place = b.dist;
   lift(b);
-  assert.ok(!drain(b).find((e) => e.type === 'fire').sling);
+  const fired = drain(b).find((e) => e.type === 'fire');
+  assert.ok(!fired.sling && fired.bounce === 2);
   const far = run(b, (g) => g.mode === 'flight', 1).find((e) => e.type === 'fling');
   const reach = (g) => g.vel.x * ((2 * -g.vel.y) / (swingG(g.p) * g.p.flightG));
   assert.ok(!far.sling && b.vel.x > 9 && b.vel.y < -6 && Math.hypot(b.vel.x, b.vel.y) > 0.8 * b.p.bungeePower, `thrown at ${b.vel.x.toFixed(1)}, ${b.vel.y.toFixed(1)}`);
   assert.equal(b.throws, 0, 'only a catapult counts as a catapult');
+  const long = reach(b);
+  // It reaches over the vines beyond it, so it counts for distance from where its end hung: the vine the throw
+  // lands on is further on, scores, and keeps the row of grabs going.
+  const row = b.streak;
+  press(b);
+  const next = run(b, (g) => g.mode !== 'flight', 3).find((e) => e.type === 'catch');
+  assert.ok(b.dist > place && next.points > 0 && b.streak === row + 1, `${next.points} points, a row of ${b.streak} after ${row}`);
   // Let go on the first ring, the throw is a short hop: a third as far.
   const hop = spring();
   run(hop, (g, ev) => ev.some((e) => e.type === 'taut'), 1);
   lift(hop);
   run(hop, (g) => g.mode === 'flight', 1);
-  assert.ok(hop.vel.x > 5 && reach(hop) < reach(b) * 0.5, `a hop of ${reach(hop).toFixed(1)} against ${reach(b).toFixed(1)}`);
-  // Never let go of, it throws nobody, and the river ends the wait as it does on a catapult.
+  assert.ok(hop.vel.x > 5 && reach(hop) < long * 0.5, `a hop of ${reach(hop).toFixed(1)} against ${long.toFixed(1)}`);
+  // Never let go of, it throws nobody, and the river ends the wait as it does on a catapult: even on the shortest
+  // springy vine there is, which holds the monkey higher than the flood can get deep over, with the sweep slider at its most.
   const sat = spring();
-  const sunk = run(sat, (g) => g.mode === 'dead', 20);
+  sat.p.sweepDepth = 1;
+  sat.seat.y = 1.5;
+  const sunk = run(sat, (g) => g.mode === 'dead', 30);
   assert.ok(!sunk.some((e) => e.type === 'fling') && sunk.some((e) => e.type === 'warn'));
   assert.equal(sunk.at(-1).cause, 'swept');
   // Scripted players that simply hold and go are thrown by every catapult, take the high roads and get through.
@@ -471,7 +490,7 @@ test('grabs in a row multiply the score; swinging back to build speed ends the r
   assert.ok(high.seen > 6 && high.seen > wait.fliesSeen / 2 && high.got > high.seen * 0.4, `fireflies off a full swing: ${high.got} of ${high.seen}`);
   // A player in flow lets go sooner and flies under those arcs. For that player the jungle lays most fireflies
   // along the flight it has been making: its own grip, let-go and speed. It takes its share too.
-  assert.ok(go.fastSeen >= go.fliesSeen / 4 && go.fastSeen > wait.fastSeen * 3, `on the fast line: ${go.fastSeen} of ${go.fliesSeen}, against ${wait.fastSeen} for the player who waits`);
+  assert.ok(go.fastSeen > go.fliesSeen / 3 && go.fastSeen > wait.fastSeen * 3, `on the fast line: ${go.fastSeen} of ${go.fliesSeen}, against ${wait.fastSeen} for the player who waits`);
   assert.ok(go.flies > go.fliesSeen / 3, `fireflies in flow: ${go.flies} of ${go.fliesSeen}`);
   // A gold one, down by the river, is worth more than three plain ones.
   const s = started();

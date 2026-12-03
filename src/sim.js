@@ -187,7 +187,7 @@ function gripOn(p, v, l) {
   return vineAt(v, r);
 }
 
-/** Where a vine counts from for distance and score: where it hangs from, or for a liana where its end hangs. */
+/** Where a vine counts from for distance and score: where it hangs from, or for a liana or a springy vine where its end hung. */
 const placeOf = (v) => (v.px === undefined ? v.x : v.px);
 
 /** Swing gravity. Every vine shares it, so a grip high on a vine swings quicker than a low one. */
@@ -311,7 +311,6 @@ function resetRun(s) {
   s.stretchT = 0; // seconds stretched
   s.seat = null; // where a catapult or a springy vine holds the monkey
   s.sling = false; // which of the two it is
-  s.pull = 0; // how far each of its holds is stretched when it is drawn all the way (BL)
   s.cocked = false; // is the monkey held, and has not let go?
   s.fired = false; // has it let go, and is riding the throw?
   s.firedT = 0; // for how long
@@ -466,6 +465,7 @@ function growJungle(s) {
         hang(s, extra);
         // A springy vine shows what its highest bounce is worth: fireflies along that throw.
         if (extra.kind === 'bungee') {
+          extra.px = end; // like a liana, it counts for distance from where its end hangs: the rest reaches over the vines beyond
           const top = throwOf(p, bungeeTwo(p, extra), 1);
           layFlies(s, top.x, top.y, top.vx, top.vy, 0.9, false, 4, true);
         }
@@ -900,7 +900,6 @@ function stretchGrab(s, two) {
   drawTo(two.seat, ends, two.pull * drawAt(s.p, two.sling, 0).draw);
   s.seat = two.seat;
   s.sling = two.sling;
-  s.pull = two.pull;
   s.facing = 1;
   s.mode = 'stretch';
   s.pair = ends;
@@ -1030,10 +1029,18 @@ export function stretchGrip(s, end) {
   return { x: s.pos.x + end.ox, y: s.pos.y + end.oy };
 }
 
+/**
+ * How far each hold on the monkey is stretched when it is drawn all the way (BL). Read from the sliders as they
+ * are now, so turning the power up or down tells on a monkey that is already held.
+ */
+function fullPull(s) {
+  return pullFor(s.sling ? s.p.slingPower : s.p.bungeePower, s.pair[0].k);
+}
+
 /** The flight the catapult or springy vine that holds the monkey would give it if it let go now: { x, y, vx, vy } as the vines go slack. */
 function launchOf(s) {
   const st = { p: s.p, pos: { ...s.seat }, vel: { x: 0, y: 0 }, pair: s.pair.map((e) => ({ ...e })) };
-  drawTo(st.pos, st.pair, s.pull * drawAt(s.p, s.sling, s.stretchT).draw);
+  drawTo(st.pos, st.pair, fullPull(s) * drawAt(s.p, s.sling, s.stretchT).draw);
   return thrownBy(st);
 }
 
@@ -1094,7 +1101,7 @@ function stepStretch(s) {
   s.pos.x += s.vel.x * DT;
   s.pos.y += s.vel.y * DT;
   const now = drawAt(p, s.sling, s.stretchT);
-  drawTo(s.seat, s.pair, s.pull * now.draw);
+  drawTo(s.seat, s.pair, fullPull(s) * now.draw);
   if (now.ready && !s.ready) s.events.push({ type: 'taut', x: s.pos.x, y: s.pos.y, sling: s.sling, bounce: now.bounce, draw: now.draw });
   s.ready = now.ready;
   // The river's clock: a stretch counts one swing for every swing period it lasts. After the first it is dawdling.
@@ -1110,7 +1117,10 @@ function stepStretch(s) {
     warn(s);
   }
   riseOrEbb(s);
-  if (s.pos.y - riverLevel(s) > p.sweepDepth) {
+  // The flood takes a held monkey too. A short springy vine can hold it so high that the river, which stops a
+  // little under the canopy, never gets deep enough over it to count: there, as deep as the river can get counts.
+  const deep = Math.min(p.sweepDepth, Math.max(0.05, s.seat.y - RISE_TOP - 0.05));
+  if (s.pos.y - riverLevel(s) > deep) {
     s.vel = { x: 0, y: 0 };
     s.pair = null;
     drown(s, 'swept');
@@ -1179,8 +1189,8 @@ export function lift(s) {
     // with the vines drawn as far as they are at this moment: the draw that was shown and rung.
     s.pos = { ...s.seat };
     s.vel = { x: 0, y: 0 };
-    drawTo(s.seat, s.pair, s.pull * now.draw);
-    s.events.push({ type: 'fire', x: s.pos.x, y: s.pos.y, sling: s.sling, draw: now.draw });
+    drawTo(s.seat, s.pair, fullPull(s) * now.draw);
+    s.events.push({ type: 'fire', x: s.pos.x, y: s.pos.y, sling: s.sling, bounce: now.bounce, draw: now.draw });
   }
 }
 
@@ -1387,7 +1397,7 @@ export function previewRelease(s, stepT = 1 / 30, maxT = 1.6) {
 /** Where the monkey is in x for "what is ahead": the vine it holds, the further vine of a stretch, or itself in the air. */
 function hereX(s) {
   if (s.mode === 'vine') return s.cur.x;
-  if (s.mode === 'stretch') return Math.max(s.pair[0].vine.x, s.pair[1].vine.x);
+  if (s.mode === 'stretch') return Math.max(placeOf(s.pair[0].vine), placeOf(s.pair[1].vine));
   return s.pos.x;
 }
 
@@ -1399,7 +1409,7 @@ export function vinesAhead(s, count = 3) {
   const x = hereX(s);
   const out = [];
   for (const v of s.vines) {
-    if (v.x > x + 0.1 && !v.broken && !v.up && !s.ignoreIds.includes(v.id)) out.push(v);
+    if (v.x > x + 0.1 && !v.broken && !v.up && !s.ignoreIds.includes(v.id) && !(s.pair && s.pair.some((e) => e.vine === v))) out.push(v);
     if (out.length >= count) break;
   }
   return out;
