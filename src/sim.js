@@ -67,7 +67,8 @@ export const PARAMS = {
   awayRate: { v: 0.08, ui: [0, 0.4, 0.02, 'vines that lean away, the hard ones (share)'] },
   bungeeRate: { v: 0.3, ui: [0, 1, 0.05, 'extra vines that are springy (share)'] },
   slingEvery: { v: 14, ui: [0, 40, 1, 'a catapult about every so many vines (0 = none)'] },
-  slingPower: { v: 19, ui: [8, 30, 0.5, 'catapult: the speed it would give a monkey at rest (BL/s)'] },
+  slingPower: { v: 23, ui: [8, 30, 0.5, 'catapult: the speed it would give a monkey at rest (BL/s)'] },
+  slingRock: { v: 1.6, ui: [0.8, 3, 0.1, 'catapult: one rock back and forth while it holds the monkey (s)'] },
   slingHold: { v: 2.2, ui: [0.8, 3.5, 0.1, 'catapult: it can be taken this close to its knot (BL)'] },
   lianaRate: { v: 0.5, ui: [0, 1, 0.05, 'extra vines that are long lianas from the storey above (share)'] },
   roadLen: { v: 5, ui: [0, 9, 1, 'vines on a high road, at most (0 = nothing upstairs)'] },
@@ -133,8 +134,11 @@ const BUNGEE_FROM = 8; // springy vines come from this vine on
 const BUNGEE_SPAN = 0.8; // on a springy vine the feet hold this far below the hands (BL)
 const SLING_FROM = 6; // the first catapult comes no sooner than this vine
 const SLING_APART = 2; // a catapult's two vines hang this far apart (BL),
-const SLING_BACK = 0.2; // are drawn back this far behind the nearer one,
-const SLING_DEPTH = 4.6; // to a knot this far below where they hang from
+const SLING_BACK = 1.6; // are drawn back this far behind the nearer one,
+const SLING_DEPTH = 4.4; // to a knot this far below where they hang from
+const SLING_LOW = 0.7; // a monkey rocking on a catapult draws it between this share of its full stretch and all of it
+const SLING_READY = 0.94; // drawn this far or further, the catapult is at the top of its draw: the throw it is planned for
+const SLING_GRIP = 18; // the knot is tied down: it takes up the speed a monkey brings at this rate (per s)
 const UP_IDS = 1e6; // the vines of the storey above are numbered from here, so the first storey's are numbered as if they were not there
 const ROAD_ROOM = 1; // a high road's vine hangs with its tip at least this far below the flight planned to meet it (BL)
 const ROAD_CLEAR = 2.5; // and its tip this far beyond where the vine before hangs from
@@ -301,6 +305,10 @@ function resetRun(s) {
   s.pair = null;
   s.stretchT = 0; // seconds stretched
   s.thrown = false; // have the vines thrown the monkey back yet? After that, holding on soaks the bounce up.
+  s.seat = null; // where a catapult holds the monkey
+  s.cocked = false; // is the monkey held in a catapult that has not been let go of?
+  s.fired = false; // has it let go of one, and is riding the throw?
+  s.ready = false; // is the held catapult at the top of its draw?
   s.stillT = 0; // seconds all but at rest
   s.peakExt = 0; // the furthest either vine has been stretched in this stretch (BL)
   s.stretches = 0;
@@ -490,27 +498,49 @@ function growJungle(s) {
 }
 
 /**
- * Where a catapult throws: the flights of a middling, a slow and a fast monkey that flew into its knot, and of one
- * that fell onto it from above, each let go as the vines went slack. The middling one first. A monkey that takes
- * the catapult some other way is thrown some other way: the road is planned for these.
+ * Where a catapult throws a monkey that lets go at the top of the draw, at the edge of it, and between the two.
+ * The first is the likeliest. A road is planned for these.
  */
 function slingFlights(p, near, far) {
-  const knot = tipOf(near);
-  const flown = [[9, 2.5], [5.5, 2.5], [12.5, 2]].map(([vx, vy]) => slingThrow(p, near, far, { x: knot.x - 0.3, y: knot.y - 0.4 }, { x: vx, y: vy }));
-  return [...flown, slingThrow(p, near, far, { x: knot.x - 0.9, y: knot.y - 0.7 }, { x: 5, y: 6.5 })];
+  return [1, SLING_READY, (1 + SLING_READY) / 2].map((draw) => slingThrow(p, near, far, slingSeat(near), draw));
 }
 
-/** The flight a catapult gives a monkey that takes it at `pos` with velocity `vel`: { x, y, vx, vy } as the vines go slack. */
-export function slingThrow(p, near, far, pos, vel) {
-  const st = { p, pos: { ...pos }, vel: { ...vel }, pair: null };
-  st.pair = endsFor(st.pos, slingTwo(p, near, far, limbsAt(p, pos, vel, 1)));
+/** Where a monkey held in a catapult hangs: by its knot, the end of the nearer vine. Wherever it took hold, it gathers itself there. */
+function slingSeat(near) {
+  const knot = tipOf(near);
+  return { x: knot.x - 0.3, y: knot.y - 0.4 };
+}
+
+/** How far a catapult is drawn `t` seconds after a monkey took it, as a share of its full stretch: the monkey rocks on it. */
+export function slingDraw(p, t) {
+  return SLING_LOW + ((1 - SLING_LOW) * (1 - Math.cos((2 * Math.PI * t) / p.slingRock))) / 2;
+}
+
+/** Runs a body slung between stretched vines until they have thrown it and gone slack. `st` needs { p, pos, vel, pair }. Returns the flight it leaves on. */
+function thrownBy(st) {
   for (let i = 0; i < 1 / DT; i++) {
     bounce(st);
     if (st.pair.every((e) => e.ext === 0)) break;
   }
   const v = Math.hypot(st.vel.x, st.vel.y);
-  const k = v > 1e-6 ? (v + flingFor(p, v)) / v : 1;
+  const k = v > 1e-6 ? (v + flingFor(st.p, v)) / v : 1;
   return { x: st.pos.x, y: st.pos.y, vx: st.vel.x * k, vy: st.vel.y * k };
+}
+
+/** Sets how far the vines of a held catapult are stretched: `draw` of their full stretch, from where the limbs hold them now. */
+function drawTo(p, pos, pair, draw) {
+  for (const end of pair) {
+    end.ext = slingPull(p) * draw;
+    end.L = Math.hypot(pos.x + end.ox - end.vine.x, pos.y + end.oy - end.vine.y) - end.ext;
+  }
+}
+
+/** The flight a catapult gives a monkey that hangs in it at `pos` and lets go with it drawn `draw` of the way: { x, y, vx, vy } as the vines go slack. */
+export function slingThrow(p, near, far, pos, draw = 1) {
+  const st = { p, pos: { ...pos }, vel: { x: 0, y: 0 }, pair: null };
+  st.pair = endsFor(st.pos, slingTwo(p, near, far, limbsAt(p, pos, st.vel, 1)));
+  drawTo(p, st.pos, st.pair, draw);
+  return thrownBy(st);
 }
 
 /**
@@ -817,11 +847,20 @@ function endsFor(pos, two) {
  * one springy vine. Each limb takes hold where the vine is, and from then on the monkey is slung between the
  * two grips like the seat of a swing on two ropes. Each vine is a spring from where it hangs to its grip.
  * A springy vine is unstretched at the length it has now: the monkey's speed stretches it, and it gives that
- * back. A catapult's vines are stretched already, and throw the monkey towards where they hang from: forward and up.
- * Nothing about the monkey's speed changes on the grab itself.
+ * back. A catapult's vines are stretched already and its knot is tied down, so it holds the monkey where it is
+ * until the monkey lets go; then they throw it towards where they hang from: forward and up.
  */
 function stretchGrab(s, two) {
-  const ends = endsFor(s.pos, two);
+  // A catapult is held from one place, by its knot, wherever the monkey took it: the vines are fitted to that place,
+  // and the monkey is drawn to it (see stepStretch). So what it throws depends only on how far it is drawn.
+  const seat = two.sling ? slingSeat(two.back.vine) : null;
+  if (seat) {
+    two = slingTwo(s.p, two.back.vine, two.front.vine, limbsAt(s.p, seat, { x: 0, y: 0 }, 1));
+    s.facing = 1;
+  }
+  const ends = endsFor(seat || s.pos, two);
+  if (seat) drawTo(s.p, seat, ends, slingDraw(s.p, 0));
+  s.seat = seat;
   s.mode = 'stretch';
   s.pair = ends;
   s.cur = null;
@@ -831,8 +870,10 @@ function stretchGrab(s, two) {
   s.stillT = 0;
   s.peakExt = 0;
   s.stretches++;
-  if (two.sling) s.throws++;
-  // A catapult is sprung by the grab: afterwards its vines are two ordinary ones.
+  // A catapult holds the monkey until it lets go: see stepStretch. Its vines can be taken this way only once.
+  s.cocked = two.sling;
+  s.fired = false;
+  s.ready = false;
   for (const e of ends) if (e.vine.kind === 'sling') Object.assign(e.vine, { lean: 0, spent: true });
   // It scores, and counts against the river, as a grab of the further vine.
   const far = two.front.vine.x > two.back.vine.x ? two.front : two.back;
@@ -900,6 +941,10 @@ function kickFor(p, speed) {
 
 /** The velocity the monkey would leave with if the player let go now, kick included. */
 export function releaseVel(s, kick = true) {
+  if (s.mode === 'stretch' && s.cocked) {
+    const f = launchOf(s);
+    return { x: f.vx, y: f.vy };
+  }
   if (s.mode === 'stretch') {
     const v = Math.hypot(s.vel.x, s.vel.y);
     const k = v > 1e-6 && kick ? (v + flingFor(s.p, v)) / v : 1;
@@ -965,6 +1010,16 @@ export function stretchPower(s) {
   let e = 0.5 * (s.vel.x ** 2 + s.vel.y ** 2);
   for (const end of s.pair) e += 0.5 * end.k * stretchOf(s, end) ** 2;
   return Math.sqrt(2 * e);
+}
+
+/** The flight a held catapult would give the monkey if it let go now: { x, y, vx, vy } as the vines go slack. */
+function launchOf(s) {
+  return thrownBy({ p: s.p, pos: { ...s.seat }, vel: { x: 0, y: 0 }, pair: s.pair.map((e) => ({ ...e })) });
+}
+
+/** True while a held catapult is at the top of its draw: the throw its road is planned for. */
+export function slingReady(s) {
+  return s.mode === 'stretch' && s.cocked && slingDraw(s.p, s.stretchT) >= SLING_READY;
 }
 
 /** Lets go of both vines of a stretch. The monkey flies on with the velocity it has, and a push. */
@@ -1035,15 +1090,35 @@ function settle(s) {
  */
 function stepStretch(s) {
   const p = s.p;
-  const rising = s.vel.y < 0;
-  bounce(s);
-  for (const end of s.pair) s.peakExt = Math.max(s.peakExt, end.ext);
-  // The top of the first throw: from here on, holding on costs speed.
-  if (!s.thrown && s.peakExt > 0 && rising && s.vel.y >= 0) s.thrown = true;
-  if (s.thrown) {
-    const keep = Math.max(0, 1 - p.stretchDrag * DT);
-    s.vel.x *= keep;
-    s.vel.y *= keep;
+  if (s.cocked) {
+    // A catapult holds the monkey: its knot is tied down, and takes up the speed the monkey brought as it draws
+    // the monkey in to hang by the knot. There the monkey rocks, drawing the vines further and letting them back, slowly: a moment to gather itself,
+    // and then a time to pick. The vines do nothing to it until it lets go.
+    const pull = Math.min(1, SLING_GRIP * DT);
+    s.vel = { x: ((s.seat.x - s.pos.x) * pull) / DT, y: ((s.seat.y - s.pos.y) * pull) / DT };
+    s.pos.x += s.vel.x * DT;
+    s.pos.y += s.vel.y * DT;
+    drawTo(p, s.seat, s.pair, slingDraw(p, s.stretchT));
+    // The top of the draw is heard: that is when to let go.
+    const ready = slingDraw(p, s.stretchT) >= SLING_READY;
+    if (ready && !s.ready) s.events.push({ type: 'taut', x: s.pos.x, y: s.pos.y });
+    s.ready = ready;
+  } else {
+    const rising = s.vel.y < 0;
+    bounce(s);
+    for (const end of s.pair) s.peakExt = Math.max(s.peakExt, end.ext);
+    // A catapult let go of: the monkey rides the throw until the vines are slack, and flies.
+    if (s.fired) {
+      if (s.pair.every((e) => e.ext === 0)) releaseStretch(s);
+      return;
+    }
+    // The top of the first throw: from here on, holding on costs speed.
+    if (!s.thrown && s.peakExt > 0 && rising && s.vel.y >= 0) s.thrown = true;
+    if (s.thrown) {
+      const keep = Math.max(0, 1 - p.stretchDrag * DT);
+      s.vel.x *= keep;
+      s.vel.y *= keep;
+    }
   }
   // The river's clock: a stretch counts one swing for every swing period it lasts. After the first it is dawdling.
   s.stretchT += DT;
@@ -1055,6 +1130,7 @@ function stepStretch(s) {
       s.dawdling = true;
       s.riseT = 0;
     }
+    warn(s);
   }
   riseOrEbb(s);
   if (s.pos.y - riverLevel(s) > p.sweepDepth) {
@@ -1118,7 +1194,24 @@ export function press(s) {
 export function lift(s) {
   s.held = false;
   if (s.mode === 'vine') release(s);
-  else if (s.mode === 'stretch') releaseStretch(s);
+  else if (s.mode === 'stretch' && s.cocked) {
+    // Letting go of a catapult cuts it loose: from here its vines throw the monkey, and it flies when they are slack.
+    s.cocked = false;
+    s.fired = true;
+    s.throws++;
+    // It is thrown from where it hangs by the knot (a monkey that lets go before it has got there is put there).
+    s.pos = { ...s.seat };
+    s.vel = { x: 0, y: 0 };
+    s.events.push({ type: 'fire', x: s.pos.x, y: s.pos.y, draw: slingDraw(s.p, s.stretchT) });
+  } else if (s.mode === 'stretch' && !s.fired) releaseStretch(s);
+}
+
+/**
+ * The river gives warning. Each forward swing a dawdling monkey finishes, short of the one that floods, is counted
+ * out loud: `left` swings to go.
+ */
+function warn(s) {
+  if (s.swings < s.p.riseSwings) s.events.push({ type: 'warn', left: s.p.riseSwings - s.swings, swings: s.swings });
 }
 
 /** The river drops back towards where it rests. */
@@ -1230,6 +1323,7 @@ export function step(s) {
         s.tops++;
         s.swings++;
         if (s.theta >= rad(p.pumpMax - FULL_SHORT)) s.fullSwings++;
+        if (!s.cur.up) warn(s);
       }
       // A rotten vine allows that one swing back, then gives way at the top of the next forward swing.
       // Always a forward one, however the monkey came to the vine: a vine that snapped at the back of
@@ -1286,6 +1380,15 @@ export function step(s) {
   }
 }
 
+/** Where the monkey would start to fly from, and how fast, if it let go now. A held catapult throws it first. */
+function leaving(s) {
+  if (s.mode === 'stretch' && s.cocked) {
+    const f = launchOf(s);
+    return { pos: { x: f.x, y: f.y }, vel: { x: f.vx, y: f.vy } };
+  }
+  return { pos: bodyPos(s), vel: releaseVel(s) };
+}
+
 /**
  * The flight path the monkey would take if it let go now, as points up to the
  * river. Used by the optional aim arc.
@@ -1293,8 +1396,7 @@ export function step(s) {
 export function previewRelease(s, stepT = 1 / 30, maxT = 1.6) {
   if (s.mode !== 'vine' && s.mode !== 'stretch') return [];
   const g = swingG(s.p) * s.p.flightG;
-  const p0 = bodyPos(s);
-  const v0 = releaseVel(s);
+  const { pos: p0, vel: v0 } = leaving(s);
   const pts = [];
   for (let t = 0; t <= maxT; t += stepT) {
     const y = p0.y + v0.y * t + 0.5 * g * t * t;
@@ -1390,8 +1492,8 @@ export function flightMeets(p, from, v, vine) {
 export function reachesNext(s, high = true, spare = 0) {
   const meets = (from, v) => targets(s, high).some((vine) => meetTime(s.p, from, v, vine, spare ? vine.len * (1 - spare) : undefined) >= 0);
   if (s.mode === 'stretch') {
-    const v = releaseVel(s);
-    return v.x * s.facing > 0 && meets(s.pos, v);
+    const { pos, vel } = leaving(s);
+    return vel.x * s.facing > 0 && meets(pos, vel);
   }
   if (s.mode !== 'vine' || s.omega <= 0) return false;
   return meets(bodyPos(s), releaseVel(s));

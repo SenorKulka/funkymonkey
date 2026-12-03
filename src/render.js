@@ -1,6 +1,6 @@
 // Drawing only. Reads the game state from sim.js and never changes it.
 import { drawMonkey as paintMonkey, hangPose } from './monkey.js';
-import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, stretchGrip, tipOf } from './sim.js';
+import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, slingDraw, slingReady, stretchGrip, tipOf } from './sim.js';
 
 const COL = {
   // A Japanese macaque: grey-tan fur, a cream chest, a bare rosy face.
@@ -50,6 +50,7 @@ const CAM_EDGE_HARD = 0.5; // whatever else, the monkey is never nearer an edge 
 const CAM_EDGE_BOTTOM = 1.5; // while the camera is up, the monkey is kept this far above the bottom of the screen (BL)
 const CAM_EDGE_SIDE = 1.5; // and it is never nearer the left or right edge than this (BL)
 const CAM_SWING = 7.5; // a swing wider than any first-storey vine gives carries the camera along with it (BL to either side of the vine)
+const CAM_AIM = 3.5; // held in a catapult, the camera rises this far to show where the throw goes (BL)
 const CAM_TOP = (LEAF_LAYERS - 1) * STOREY + 8; // the camera's highest rise: there the backdrop shows its very top (BL)
 const BG_TALL = 2.25; // the tall backdrop is drawn this many screens high
 const BG_HOME = 0.85; // in the first storey the screen's bottom edge is this far down the backdrop
@@ -196,11 +197,7 @@ export function createRenderer(canvas, assets) {
       if (e.kept < 0.75) shake = Math.max(shake, (1 - e.kept) * 0.3);
       // A vine that was tied back comes free: its thread snaps.
       if (Math.abs(e.lean || 0) > 0.05) burst(e.x, e.y, 5, ['#eef7cf', '#ffffff'], 3.5, 'dot');
-      // A catapult goes off.
-      if (e.sling) {
-        shake = Math.max(shake, 0.14);
-        labels.push({ x: e.x, y: e.y - 0.9, text: 'CATAPULT!', color: VINE.sling.core, t: 0, life: 0.9, size: 0.5 });
-      }
+
       // The first grab above the canopy says what it is worth.
       if (e.up && e.points > 0 && e.mult <= 1) labels.push({ x: e.x, y: e.y - 0.5, text: `+${e.points}`, color: COL.fly, t: 0, life: 0.8, size: 0.42 });
     } else if (e.type === 'release') {
@@ -234,6 +231,14 @@ export function createRenderer(canvas, assets) {
         });
       }
       rings.push({ x: e.x, y: e.y, t: 0, life: 0.35, color: '#f4fff2' });
+    } else if (e.type === 'taut') {
+      // A held catapult reaches the top of its draw: a bright ring at the knot says now.
+      rings.push({ x: e.x + 0.3, y: e.y + 0.4, t: 0, life: 0.45, color: VINE.sling.core });
+    } else if (e.type === 'fire') {
+      // A catapult goes off: its thread snaps.
+      shake = Math.max(shake, 0.14);
+      burst(e.x + 0.3, e.y + 0.4, 8, ['#eef7cf', '#ffffff', VINE.sling.core], 4.5, 'dot');
+      labels.push({ x: e.x, y: e.y - 0.9, text: 'CATAPULT!', color: VINE.sling.core, t: 0, life: 0.9, size: 0.5 });
     } else if (e.type === 'slip') {
       labels.push({ x: e.x, y: e.y - 0.6, text: 'slipped!', color: COL.toe, t: 0, life: 0.9, size: 0.5 });
     } else if (e.type === 'settle') {
@@ -741,10 +746,11 @@ export function createRenderer(canvas, assets) {
    * the velocity it has at this moment. Dim while the vines are still taking its speed up, bright once they throw it back.
    */
   function drawThrow(s) {
-    const pts = previewRelease(s, 1 / 30, 1.1);
-    const up = s.vel.y < 0;
+    // A held catapult shows the throw it would give now: bright at the top of its draw.
+    const pts = previewRelease(s, 1 / 30, s.cocked ? 1.5 : 1.1);
+    const up = s.cocked ? slingReady(s) : s.vel.y < 0;
     const speed = Math.hypot(s.vel.x, s.vel.y);
-    const a = up ? clamp(speed / 8, 0.35, 0.95) : 0.22;
+    const a = s.cocked ? (up ? 0.95 : 0.4) : up ? clamp(speed / 8, 0.35, 0.95) : 0.22;
     ctx.fillStyle = up ? COL.hand : '#ffffff';
     for (let i = 2; i < pts.length; i += 2) {
       ctx.globalAlpha = a * (1 - i / pts.length);
@@ -855,7 +861,7 @@ export function createRenderer(canvas, assets) {
       ['LET GO', 'on the way up, to fly', COL.text],
       ['grab early', 'for a long swing that builds speed', COL.hand],
       ['grab late', 'for a quick flick and a kick of speed', COL.foot],
-      ['a golden pair', 'is a catapult: let go as it throws you', VINE.sling.core],
+      ['a golden pair', 'is a catapult: hold on, let go when it rings', VINE.sling.core],
       ['fast and flat', 'skips off the river', '#d9fbff'],
     ];
     const gapY = u * 0.08;
@@ -965,11 +971,13 @@ export function createRenderer(canvas, assets) {
     // A falling monkey is treated as already where it will be in a moment, so the camera starts for home early.
     const w = clamp(-(b.y + Math.max(0, camVy) * CAM_FALL_AHEAD) / CAM_RAMP, 0, 1);
     const look = clamp(camVy * CAM_LOOK, -CAM_LOOK_UP, CAM_LOOK_DOWN);
-    const want = w * Math.min(0, b.y - (CAM_RIDE * tall - above) + look);
+    // Held in a catapult, the camera looks up through the canopy, to where the throw will go.
+    const aim = s.mode === 'stretch' && s.cocked ? -CAM_AIM : 0;
+    const want = Math.min(aim, w * Math.min(0, b.y - (CAM_RIDE * tall - above) + look));
     const off = want - camY;
-    const band = CAM_BAND * w;
+    const band = aim ? 0 : CAM_BAND * w;
     if (Math.abs(off) > band) camY += (off - Math.sign(off) * band) * (1 - Math.exp(-dt * CAM_RATE));
-    if (w === 0 && Math.abs(camY) < 0.002) camY = 0;
+    if (w === 0 && !aim && Math.abs(camY) < 0.002) camY = 0;
     // A monkey rising fast is given room above it; and whatever the easing is doing, it stays on the screen.
     const room = b.y + above - CAM_EDGE_TOP - clamp(-camVy * CAM_EDGE_RISING, 0, 2.5);
     if (camY > room) camY += (room - camY) * (1 - Math.exp(-dt * CAM_EDGE_RATE));
@@ -1048,7 +1056,8 @@ export function createRenderer(canvas, assets) {
       const end = s.mode === 'stretch' ? s.pair.find((e) => e.vine === vine) : null;
       if (end) {
         const g = vis.limbs[end.limb];
-        hold = { grip: g, slack: 0, lean: Math.atan2(g.x - vine.x, g.y - vine.y), ext: end.ext };
+        // A held catapult's vines warm from green to hot orange as the monkey draws them, and cool as it lets them back.
+        hold = { grip: g, slack: 0, lean: Math.atan2(g.x - vine.x, g.y - vine.y), ext: s.cocked ? (0.7 * (slingDraw(s.p, s.stretchT) - 0.7)) / 0.3 : end.ext };
       }
       drawVine(vine, hold ? 0 : vineSwing.get(vine.id)?.a ?? -(vine.lean || 0), hold, s);
     }
@@ -1059,6 +1068,12 @@ export function createRenderer(canvas, assets) {
       for (const p of previewRelease(s)) {
         ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 0.05 * S, 0, 7); ctx.fill();
       }
+    }
+    if (s.mode === 'stretch' && s.cocked) {
+      // The thread that still ties the catapult's knot down to the river.
+      ctx.strokeStyle = TIE;
+      ctx.lineWidth = 0.035 * S;
+      ctx.beginPath(); ctx.moveTo(sx(vis.c.x + 0.3), sy(vis.c.y + 0.4)); ctx.lineTo(sx(s.seat.x + 0.15), sy(riverLevel(s))); ctx.stroke();
     }
     if (s.mode === 'stretch') drawThrow(s);
     if (alive) {

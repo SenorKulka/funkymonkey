@@ -2,7 +2,7 @@
 
 # Funky Monkey
 
-A one-thumb landscape game. A macaque swings on jungle vines: **hold** to grab a vine and swing, **lift** to let go and fly. The monkey keeps its speed from swing to swing, so good timing makes it faster and faster. Grabs in a row multiply the score. Most vines are tied back towards the monkey, so a grab starts a long swing. A golden pair of vines is a catapult: fly in holding and it throws the monkey up through the canopy, where high roads of vines and long trails of fireflies hang.
+A one-thumb landscape game. A macaque swings on jungle vines: **hold** to grab a vine and swing, **lift** to let go and fly. The monkey keeps its speed from swing to swing, so good timing makes it faster and faster. Grabs in a row multiply the score. Most vines are tied back towards the monkey, so a grab starts a long swing. A golden pair of vines is a catapult: fly in holding, wait for it to ring, and let go: it throws the monkey up through the canopy, where high roads of vines and long trails of fireflies hang.
 
 ## Run it
 

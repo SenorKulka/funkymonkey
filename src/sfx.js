@@ -85,6 +85,25 @@ export function play(e) {
     tone({ type: 'triangle', from: 140 + 80 * hard, to: 560 + 500 * hard, dur: 0.22, gain: 0.26 });
     tone({ type: 'sine', from: 90, to: 60, dur: 0.12, gain: 0.3 });
     noise({ dur: 0.2, gain: 0.1 + 0.08 * hard, from: 800, to: 3400, q: 0.8 });
+  } else if (e.type === 'taut') {
+    // A held catapult at the top of its draw: a clear ring. This is the moment to let go.
+    tone({ type: 'triangle', from: 1175, dur: 0.22, gain: 0.26 });
+    tone({ type: 'sine', from: 1760, dur: 0.3, gain: 0.14, delay: 0.02 });
+  } else if (e.type === 'fire') {
+    // Its thread snaps.
+    noise({ dur: 0.06, gain: 0.3, from: 3600, to: 1400, q: 1.6 });
+    tone({ type: 'sawtooth', from: 220, to: 90, dur: 0.12, gain: 0.16 });
+  } else if (e.type === 'warn') {
+    // The river counts a dawdling monkey's swings out loud, so the flood is no surprise: one knock after the
+    // first swing, two after the second, three after the third, each set higher and louder than the last.
+    const n = Math.max(1, e.swings);
+    const last = e.left <= 1;
+    for (let i = 0; i < n; i++) {
+      const f = 330 * 2 ** ((2 * i + 3 * (n - 1)) / 12);
+      tone({ type: 'square', from: f, to: f * 0.97, dur: 0.11, gain: last ? 0.2 : 0.13, delay: i * 0.13 });
+      tone({ type: 'sine', from: f / 2, dur: 0.14, gain: 0.2, delay: i * 0.13 });
+    }
+    if (last) noise({ dur: 0.5, gain: 0.16, from: 300, to: 1800, q: 0.7 });
   } else if (e.type === 'slip') {
     // The grip gives way: a short slide down.
     tone({ type: 'triangle', from: 520, to: 180, dur: 0.22, gain: 0.2 });
@@ -119,8 +138,10 @@ export function play(e) {
       tone({ type: 'sawtooth', from: f, to: f * 1.5, dur: 0.3, gain: 0.13 });
       noise({ dur: 0.32, gain: 0.22, from: 500, to: 1500, q: 0.7 });
     } else {
+      // (With a band a phone's small speaker can play: the low swell alone is lost on one.)
       tone({ type: 'sine', from: 75, to: 105, dur: 0.5, gain: 0.16 });
-      noise({ dur: 0.45, gain: 0.05, from: 350, to: 700, q: 0.8 });
+      tone({ type: 'triangle', from: 300, to: 420, dur: 0.4, gain: 0.07 });
+      noise({ dur: 0.45, gain: 0.09, from: 500, to: 1100, q: 0.8 });
     }
   } else if (e.type === 'drag') {
     noise({ dur: 0.07, gain: 0.07, from: 1800, to: 900, q: 0.8 });

@@ -5,9 +5,10 @@
 // `npm run bot` prints one long run of each player, then how each fares over
 // 40 jungles. A run must end by finishing or by falling: one that does
 // neither is a player stuck on a vine, which the jungle must never allow.
-import { DT, createGame, defaultParams, press, lift, step, bodyPos, candidate, reachesNext, swingG, tipOf } from '../src/sim.js';
+import { DT, createGame, defaultParams, press, lift, step, bodyPos, candidate, reachesNext, slingReady, swingG, tipOf } from '../src/sim.js';
 
 const STUCK_AFTER = 60; // seconds
+const WAIT_COCKED = 4; // a player held in a catapult lets go after this long, whatever the throw (s)
 const PANIC_FALL = Number(process.env.PANIC ?? 9); // a sloppy player falling faster than this holds without waiting for a vine (BL/s)
 
 /** Will a limb still reach a vine a moment from now, if the monkey just flies on? */
@@ -55,10 +56,17 @@ export function runBot({ grab = 'early', patient = false, high = true, rise = gr
   let wasUp = false; // was the last grab in the storey above?
   for (let i = 0; i < maxSeconds / DT; i++) {
     if (s.mode === 'stretch') {
-      if (!s.held) press(s);
+      if (!s.held && !s.fired) press(s);
       // Let go once the vines have thrown the monkey (both are slack again) and the throw would reach a vine ahead.
       // Otherwise hold on: the bounce dies down and the monkey is left hanging from the vine further on.
-      const thrown = s.vel.y < -0.5 && s.pair.every((e) => e.ext === 0) && reachesNext(s, high);
+      // A catapult holds the monkey until it lets go. A player bound for the storey above lets go at the top of
+      // the draw, which is the throw the road is planned for and comes round with every rock. One that keeps to
+      // the first storey lets go as soon as a throw would reach a vine there, and after a few rocks whatever
+      // the throw. Once let go of, the catapult throws by itself.
+      const thrown = s.cocked
+        ? (high ? slingReady(s) : reachesNext(s, false)) || s.stretchT > WAIT_COCKED
+        : !s.fired && s.vel.y < -0.5 && s.pair.every((e) => e.ext === 0) && reachesNext(s, high);
+      if (s.cocked && !thrown) readyAt = -1;
       if (thrown && readyAt < 0) {
         readyAt = s.t;
         lateBy = grab === 'sloppy' ? roll() * 0.2 : 0;
