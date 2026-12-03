@@ -1,6 +1,6 @@
 // Drawing only. Reads the game state from sim.js and never changes it.
 import { drawMonkey as paintMonkey, hangPose } from './monkey.js';
-import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, stretchGrip } from './sim.js';
+import { HANG, LEAF_LAYERS, STOREY, bodyPos, candidate, flightLimbs, flightTilt, flow, gripPos, multiplier, pairCandidate, previewRelease, riverLevel, stretchGrip, tipOf } from './sim.js';
 
 const COL = {
   // A Japanese macaque: grey-tan fur, a cream chest, a bare rosy face.
@@ -24,7 +24,11 @@ const COL = {
 const VINE = {
   plain: { core: COL.vine, edge: COL.vineEdge, leaf: '#6cc437', leafLit: '#9be552' },
   rotten: { core: '#b08a52', edge: '#3a2912', leaf: '#8a7a3c', leafLit: '#a08c44' },
+  // A catapult's two vines are golden, a springy vine pale and blue-green: each is told apart at a glance.
+  sling: { core: '#ffd166', edge: '#6a4a12', leaf: '#c9a13a', leafLit: '#f0c860' },
+  bungee: { core: '#a8f5e0', edge: '#1d6457', leaf: '#5fc9a8', leafLit: '#a5f0d6' },
 };
+const TIE = 'rgba(226, 240, 190, 0.5)'; // the thread that ties a vine back
 const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif';
 const CAM_LEAD = 0.24; // the held vine sits this share of the screen from the left edge
 const FLIP_TIME = 0.42; // seconds a somersault takes
@@ -190,6 +194,15 @@ export function createRenderer(canvas, assets) {
       }
       // A grab that fought the vine and lost its speed jolts.
       if (e.kept < 0.75) shake = Math.max(shake, (1 - e.kept) * 0.3);
+      // A vine that was tied back comes free: its thread snaps.
+      if (Math.abs(e.lean || 0) > 0.05) burst(e.x, e.y, 5, ['#eef7cf', '#ffffff'], 3.5, 'dot');
+      // A catapult goes off.
+      if (e.sling) {
+        shake = Math.max(shake, 0.14);
+        labels.push({ x: e.x, y: e.y - 0.9, text: 'CATAPULT!', color: VINE.sling.core, t: 0, life: 0.9, size: 0.5 });
+      }
+      // The first grab above the canopy says what it is worth.
+      if (e.up && e.points > 0 && e.mult <= 1) labels.push({ x: e.x, y: e.y - 0.5, text: `+${e.points}`, color: COL.fly, t: 0, life: 0.8, size: 0.42 });
     } else if (e.type === 'release') {
       vineSwing.set(e.vineId, { a: e.theta, w: e.omega });
       // Let go from a foot grip, the monkey turns a somersault on its way out.
@@ -221,6 +234,8 @@ export function createRenderer(canvas, assets) {
         });
       }
       rings.push({ x: e.x, y: e.y, t: 0, life: 0.35, color: '#f4fff2' });
+    } else if (e.type === 'slip') {
+      labels.push({ x: e.x, y: e.y - 0.6, text: 'slipped!', color: COL.toe, t: 0, life: 0.9, size: 0.5 });
     } else if (e.type === 'settle') {
       // The bounce has died and the feet have let go: their vine swings free.
       vineSwing.set(e.vineId, { a: e.theta, w: 0 });
@@ -531,7 +546,16 @@ export function createRenderer(canvas, assets) {
     ctx.strokeStyle = failing ? COL.toe : pull > 0.02 ? `hsl(${75 - 58 * pull}, 100%, ${70 - 8 * pull}%)` : held && vine.kind === 'plain' ? '#d6ff6e' : c.core;
     ctx.lineWidth = (0.09 - 0.025 * pull) * S;
     if (vine.kind === 'rotten') ctx.setLineDash([0.32 * S, 0.2 * S]);
-    trace();
+    if (vine.kind === 'bungee' && !vine.broken) {
+      // A springy vine is a coil: its bright line winds from side to side, tighter where it is stretched.
+      ctx.beginPath();
+      for (let d = 0; d <= run + 1e-6; d += 0.06) {
+        const q = at(d, 0.075 * Math.sin((d / run) * len * 13));
+        if (d === 0) ctx.moveTo(q.x, q.y);
+        else ctx.lineTo(q.x, q.y);
+      }
+      ctx.stroke();
+    } else trace();
     ctx.setLineDash([]);
     // Leaves, so a vine never reads as a bare line. A rotten vine has only a few, drooping.
     const marks = Math.max(2, Math.round(len / 0.72));
@@ -549,6 +573,30 @@ export function createRenderer(canvas, assets) {
     }
     const x1 = sx(tip.x);
     const y1 = sy(tip.y);
+    // A vine that is tied back is held by a thin thread from its end up into the leaves; a grab snaps it.
+    // A catapult's two vines are stretched down to one knot, which a thread holds to a root in the river.
+    const tied = !held && Math.abs(vine.lean || 0) > 0.05 && !vineSwing.has(vine.id);
+    if (tied) {
+      ctx.strokeStyle = TIE;
+      ctx.lineWidth = 0.035 * S;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      if (vine.kind === 'sling') ctx.lineTo(x1 - 0.15 * S, sy(riverLevel(s)));
+      else {
+        const top = Math.floor(tip.y / STOREY - 1e-9) * STOREY - 0.2;
+        ctx.quadraticCurveTo(x1 - Math.sign(vine.lean) * 0.1 * S, (y1 + sy(top)) / 2, x1 - Math.sign(vine.lean) * 0.28 * (tip.y - top) * S, sy(top));
+      }
+      ctx.stroke();
+      if (vine.kind === 'sling') {
+        // The knot, quivering with the pull on it.
+        const q = 0.02 * Math.sin(time * 40 + vine.id) * S;
+        ctx.fillStyle = c.edge;
+        ctx.beginPath(); ctx.arc(x1 + q, y1, 0.2 * S, 0, 7); ctx.fill();
+        ctx.fillStyle = c.core;
+        ctx.beginPath(); ctx.arc(x1 + q, y1, 0.12 * S, 0, 7); ctx.fill();
+        return;
+      }
+    }
     if (vine.broken) {
       ctx.strokeStyle = c.core;
       ctx.lineWidth = 0.04 * S;
@@ -804,10 +852,10 @@ export function createRenderer(canvas, assets) {
     text('FUNKY MONKEY', tx, H * 0.2, u * 0.125, COL.text, 'left');
     const rows = [
       ['HOLD', 'to grab a vine and swing', COL.vine],
-      ['LET GO', 'to fly', COL.text],
+      ['LET GO', 'on the way up, to fly', COL.text],
       ['grab early', 'for a long swing that builds speed', COL.hand],
       ['grab late', 'for a quick flick and a kick of speed', COL.foot],
-      ['hold between two vines', 'to be flung back up', COL.vine],
+      ['a golden pair', 'is a catapult: let go as it throws you', VINE.sling.core],
       ['fast and flat', 'skips off the river', '#d9fbff'],
     ];
     const gapY = u * 0.08;
@@ -987,13 +1035,14 @@ export function createRenderer(canvas, assets) {
     const alive = s.mode === 'vine' || s.mode === 'flight' || s.mode === 'stretch';
     // The pose comes first: a held vine is drawn to where the gripping limb is drawn.
     if (alive) updateVis(s, dt);
+    // A vine that is tied back reaches a long way behind where it hangs from, so vines are drawn from well off the right edge.
     for (const vine of s.vines) {
-      if (vine.x - camX < -5 || vine.x - camX > viewW + 5) continue;
+      if (vine.x - camX < -5 || vine.x - camX > viewW + 12) continue;
       const layer = Math.floor(vine.y / STOREY + 1e-9) * STOREY;
       if (vine.y - layer > 0.01) drawBough(vine, layer);
     }
     for (const vine of s.vines) {
-      if (vine.x - camX < -5 || vine.x - camX > viewW + 5) continue;
+      if (vine.x - camX < -5 || vine.x - camX > viewW + 12) continue;
       let hold = null;
       if (s.mode === 'vine' && s.cur === vine) hold = { grip: vis.limbs[s.limb], slack: clamp(s.theta * 0.35 - s.omega * 0.1, -1, 1), lean: s.theta, ext: 0 };
       const end = s.mode === 'stretch' ? s.pair.find((e) => e.vine === vine) : null;
@@ -1001,7 +1050,7 @@ export function createRenderer(canvas, assets) {
         const g = vis.limbs[end.limb];
         hold = { grip: g, slack: 0, lean: Math.atan2(g.x - vine.x, g.y - vine.y), ext: end.ext };
       }
-      drawVine(vine, hold ? 0 : vineSwing.get(vine.id)?.a || 0, hold, s);
+      drawVine(vine, hold ? 0 : vineSwing.get(vine.id)?.a ?? -(vine.lean || 0), hold, s);
     }
     drawLeafLayers();
     drawFlies(s);

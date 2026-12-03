@@ -1,5 +1,5 @@
 // The page: input, the fixed-step loop, and wiring between rules, drawing and sound.
-import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, pairCandidate, reachesNext, vinesAhead } from './sim.js';
+import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, pairCandidate, reachesNext, tipOf, vinesAhead } from './sim.js';
 import { createRenderer } from './render.js';
 import * as sfx from './sfx.js';
 import { buildPanel, loadSaved, DEFAULT_OPTS } from './tune.js';
@@ -173,22 +173,20 @@ let floodsMet = 0; // times the river has flooded under the monkey this visit
 let flooding = false;
 let dawdles = 0; // times the river has started to creep up this visit
 let creeping = false;
-let stretched = 0; // stretches made this visit; the stretch explains itself until there have been a few
-const pairsShown = new Set(); // the pairs of vines it has been pointed out on
+let thrown = 0; // times a catapult has thrown the monkey this visit; the catapult explains itself until there have been a few
+let springs = 0; // springy vines bounced on this visit
 
-/** Two vines ahead that hang close enough to stretch between, or null. */
-function pairAhead() {
-  const [a, b] = vinesAhead(game, 2);
-  if (!a || !b || a.kind === 'rotten' || b.kind === 'rotten') return null;
-  // Close enough that the lead hand and the last foot can reach one each, with a little to spare.
-  return b.x - a.x <= 3 * params.limbGap + 2 * params.stretchReach - 0.4 ? [a, b] : null;
+/** A catapult still drawn back among the next few vines, or null. */
+function slingAhead() {
+  return vinesAhead(game, 3).find((v) => v.kind === 'sling' && !v.spent && v.mate > v.id) || null;
 }
 
 function hint() {
   if (game.mode === 'stretch') {
-    // Stretched between two vines: the first few times, say when the vines are throwing the monkey back.
-    if (stretched > 3) return null;
-    return game.vel.y < -1 ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
+    // In a catapult or on a springy vine: the first few times, say when the vines have thrown the monkey.
+    const sling = game.pair[0].vine.kind === 'sling';
+    if (sling ? thrown > 3 : springs > 3) return null;
+    return game.vel.y < -1 && game.pair.every((e) => e.ext === 0) ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
   }
   if (game.mode !== 'vine' && game.mode !== 'flight') return null;
   // A rotten vine explains itself the first few times it comes up.
@@ -201,21 +199,22 @@ function hint() {
   if (game.mode === 'vine' && flooding && floodsMet <= 3) return { hint: 'GO!', hintColor: '#ff7a59' };
   if (coached >= 5 && game.best > 0) {
     if (game.mode === 'vine' && creeping && dawdles <= 3 && game.rise > 0.15) return { hint: 'the river is rising', hintColor: '#9fe6f0' };
-    // The stretch explains itself until the player has made a few: where two vines hang close together, a line between
-    // them says what to do there. It is pointed out on a dozen pairs at most.
-    if (params.stretchOn && stretched < 3) {
-      if (game.mode === 'flight' && !down && pairCandidate(game)) return { hint: 'HOLD!', hintColor: '#b6f23a' };
-      const two = pairAhead();
-      if (two && (pairsShown.has(two[0].id) || pairsShown.size < 12)) {
-        pairsShown.add(two[0].id);
-        return { hint: 'let go, then HOLD between', hintColor: '#b6f23a', hintAt: { x: (two[0].x + two[1].x) / 2, y: Math.min(two[0].y + two[0].len, two[1].y + two[1].len) + 0.7 } };
+    // The catapult explains itself until it has thrown the player a few times: a line under its knot says what it is.
+    if (thrown < 3) {
+      if (game.mode === 'flight' && !down && pairCandidate(game)?.sling) return { hint: 'HOLD!', hintColor: '#ffd166' };
+      const sling = slingAhead();
+      if (sling) {
+        const knot = tipOf(sling);
+        return { hint: 'catapult: fly in holding', hintColor: '#ffd166', hintAt: { x: knot.x, y: knot.y + 0.9 } };
       }
     }
     return null;
   }
   if (game.mode === 'vine') {
     if (!down) return { hint: 'HOLD', hintColor: '#b6f23a' };
-    return reachesNext(game) ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
+    // Let go on the way up: a flight let go low only just catches the end of the next vine, and the monkey sinks.
+    const rising = game.theta > 0.45 || game.R * game.omega < 3;
+    return rising && reachesNext(game) ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
   }
   if (!down) {
     // In the air with the thumb up: prompt once the flight is carrying the monkey to a vine.
@@ -242,7 +241,7 @@ function handle(e) {
     flooding = e.flood;
   }
   if (e.type === 'catch' || e.type === 'release' || e.type === 'splash') creeping = flooding = false;
-  if (e.type === 'fling') stretched++;
+  if (e.type === 'fling') e.sling ? thrown++ : springs++;
   if (e.type === 'catch') {
     coached++;
     if (e.kind === 'rotten') rottenMet++;

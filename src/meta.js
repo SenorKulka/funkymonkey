@@ -23,6 +23,8 @@ const KINDS = {
   streak: { text: (n) => `Grab ${n} vines in a row`, have: (run) => run.peakStreak },
   save: { text: (n) => (n === 1 ? 'Skip off the river, then grab a vine' : `Skip off the river and grab a vine ${n} times in one run`), have: (run) => run.saves },
   score: { text: (n) => `Score ${n} in one run`, have: (run, g) => g.score },
+  sling: { text: (n) => (n === 1 ? 'Be thrown by a catapult' : `Be thrown by a catapult ${n} times in one run`), have: (run, g) => g.throws || 0 },
+  up: { text: (n) => `Grab ${n} ${n === 1 ? 'vine' : 'vines'} above the canopy in one run`, have: (run, g) => g.ups || 0 },
 };
 
 /** The ladder, climbed one mission at a time: [kind, target, reward in fireflies]. */
@@ -32,7 +34,9 @@ const LADDER = [
   ['flies', 6, 15],
   ['streak', 4, 20],
   ['save', 1, 25],
+  ['sling', 1, 25],
   ['dist', 100, 30],
+  ['up', 3, 35],
   ['gold', 2, 30],
   ['streak', 8, 40],
   ['score', 500, 40],
@@ -40,6 +44,7 @@ const LADDER = [
   ['dist', 200, 60],
   ['streak', 12, 60],
   ['gold', 5, 60],
+  ['up', 10, 70],
   ['score', 1500, 80],
 ];
 

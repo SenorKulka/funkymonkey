@@ -1,5 +1,7 @@
 # Funky Monkey: second brief, the tall jungle
 
+> **Status, 2026-12-03:** the eighth pass replaced step B's two-vine stretch with a catapult and built step C as high roads and lianas (`docs/DECISIONS.md`, sections 2b and 4b). Step D is not started.
+>
 > **Status, 2026-11-26 (later the same day):** steps A and B are built, at the owner's request, and wait for the owner to play them. What was decided and why is in `docs/DECISIONS.md` (the stretch in section 2b, height in 4b, the camera in 6). Steps C and D are not started. The owner has also said the game is landscape only: no upright-phone checks.
 
 Written 2026-11-26, before the work in `docs/BRIEF.md` was built. **Do this one only after that one is done and the owner has played it.**

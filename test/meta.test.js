@@ -41,6 +41,11 @@ test('missions that count within a run: grabs in a row, and a vine grabbed after
   assert.deepEqual(onEvent(meta, { type: 'catch', streak: 1 }, game()), []);
   onEvent(meta, { type: 'skip' }, game());
   assert.equal(onEvent(meta, { type: 'catch', streak: 1 }, game())[0].reward, 25);
+  // Then the storey above: a throw by a catapult, and after a run of distance, grabs above the canopy.
+  assert.equal(mission(meta, game()).text, 'Be thrown by a catapult');
+  assert.deepEqual(onEvent(meta, { type: 'catch', streak: 1 }, game({ throws: 1, dist: 120 })).map((d) => d.reward), [25, 30]);
+  assert.equal(mission(meta, game({ ups: 2 })).text, 'Grab 3 vines above the canopy in one run');
+  assert.equal(mission(meta, game({ ups: 2 })).have, 2);
   // Past the end of the ladder there is always another mission, further than the last.
   assert.ok(missionAt(40).target > missionAt(39).target);
 });
