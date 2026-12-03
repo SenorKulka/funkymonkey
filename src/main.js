@@ -1,5 +1,5 @@
 // The page: input, the fixed-step loop, and wiring between rules, drawing and sound.
-import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, pairCandidate, reachesNext, slingReady, tipOf, vinesAhead } from './sim.js';
+import { DT, createGame, defaultParams, press, lift, step, candidate, flightMeets, nextVine, drawReady, pairCandidate, reachesNext, tipOf, vinesAhead } from './sim.js';
 import { createRenderer } from './render.js';
 import * as sfx from './sfx.js';
 import { buildPanel, loadSaved, DEFAULT_OPTS } from './tune.js';
@@ -54,7 +54,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !local) {
 }
 
 // A handle for the browser console and for scripted play-throughs.
-window.funky = { game, params, meta, candidate: () => candidate(game), pair: () => pairCandidate(game), reaches: () => reachesNext(game) };
+window.funky = { game, params, meta, candidate: () => candidate(game), pair: () => pairCandidate(game), reaches: () => reachesNext(game), ready: () => drawReady(game) };
 
 const assets = {};
 for (const [name, src] of [['bg', 'assets/bg-jungle-tall.jpg'], ['leaves', 'assets/leaves-band.png'], ['icon', 'assets/icon-180.png']]) {
@@ -183,14 +183,9 @@ function slingAhead() {
 
 function hint() {
   if (game.mode === 'stretch') {
-    // In a catapult or on a springy vine: the first few times, say when the vines have thrown the monkey.
-    // A catapult holds the monkey until it lets go: the first few times, say when the draw is at its top.
-    if (game.cocked) {
-      if (thrown > 4) return null;
-      return slingReady(game) ? { hint: 'LET GO!', hintColor: '#ffd166' } : { hint: 'hold… wait for the ring', hintColor: 'rgba(244,255,242,0.7)' };
-    }
-    if (game.fired || springs > 3) return null;
-    return game.vel.y < -1 && game.pair.every((e) => e.ext === 0) ? { hint: 'LET GO!' } : { hint: 'hold…', hintColor: 'rgba(244,255,242,0.7)' };
+    // A catapult or a springy vine holds the monkey until it lets go: the first few times of each, say when the draw is at its top.
+    if (!game.cocked || (game.sling ? thrown : springs) > 4) return null;
+    return drawReady(game) ? { hint: 'LET GO!', hintColor: game.sling ? '#ffd166' : '#a8f5e0' } : { hint: 'hold… wait for the ring', hintColor: 'rgba(244,255,242,0.7)' };
   }
   if (game.mode !== 'vine' && game.mode !== 'flight') return null;
   // A rotten vine explains itself the first few times it comes up.

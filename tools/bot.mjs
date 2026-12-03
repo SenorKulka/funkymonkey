@@ -5,10 +5,10 @@
 // `npm run bot` prints one long run of each player, then how each fares over
 // 40 jungles. A run must end by finishing or by falling: one that does
 // neither is a player stuck on a vine, which the jungle must never allow.
-import { DT, createGame, defaultParams, press, lift, step, bodyPos, candidate, reachesNext, slingReady, swingG, tipOf } from '../src/sim.js';
+import { DT, createGame, defaultParams, press, lift, step, bodyPos, candidate, drawReady, reachesNext, swingG, tipOf } from '../src/sim.js';
 
 const STUCK_AFTER = 60; // seconds
-const WAIT_COCKED = 4; // a player held in a catapult lets go after this long, whatever the throw (s)
+const WAIT_COCKED = 4; // a player held in a catapult or on a springy vine lets go after this long, whatever the throw (s)
 const PANIC_FALL = Number(process.env.PANIC ?? 9); // a sloppy player falling faster than this holds without waiting for a vine (BL/s)
 
 /** Will a limb still reach a vine a moment from now, if the monkey just flies on? */
@@ -24,8 +24,7 @@ function reachSoon(s, ahead = 0.04) {
  *   early: the moment a limb can reach. late: once the body has passed the vine, or at the last moment it can.
  *   low: as far down the vine as it can, at the last moment a limb still reaches.
  *   sloppy: up to 0.2 s after a limb can reach, and it also lets go up to 0.2 s later than it could.
- * Slung in a catapult or on a springy vine, every player lets go once the vines have thrown it and the throw would
- * reach a vine ahead. If none would, it holds on until the bounce has died and it is left hanging from the vine further on.
+ * Held in a catapult or on a springy vine, every player lets go at the top of a draw: see the stretch branch below.
  * @param {boolean} [o.patient]  true: build a full swing before letting go (but never wait on a rotten vine)
  * @param {number} [o.rise]      how far round the forward swing it lets go at the soonest (rad). The sloppy player's lateness comes on top.
  * @param {boolean} [o.high]     false: keep to the first storey. It aims at no vine of the storey above and takes none on purpose.
@@ -34,7 +33,7 @@ function reachSoon(s, ahead = 0.04) {
  */
 export function runBot({ grab = 'early', patient = false, high = true, rise = grab === 'sloppy' ? 0.25 : 0.5, leave = true, vines = 60, seed = 7, params = defaultParams(), maxSeconds = 600 } = {}) {
   const s = createGame(params, seed);
-  const log = { limbs: [], kinds: [], extras: 0, kept: [], speeds: [], waits: [], gaps: [], lens: [], carries: [], dead: false, stuck: false, cools: 0, snaps: 0, skips: 0, slips: 0, fastSeen: 0, fastGot: 0, stretches: 0, flings: [], drops: 0, ups: 0, roads: 0, highTime: 0, upFlies: 0 };
+  const log = { limbs: [], kinds: [], extras: 0, kept: [], speeds: [], waits: [], gaps: [], lens: [], carries: [], dead: false, stuck: false, cools: 0, snaps: 0, skips: 0, slips: 0, fastSeen: 0, fastGot: 0, stretches: 0, flings: [], ups: 0, roads: 0, highTime: 0, upFlies: 0 };
   press(s);
   lift(s);
   let peak = 0;
@@ -57,15 +56,13 @@ export function runBot({ grab = 'early', patient = false, high = true, rise = gr
   for (let i = 0; i < maxSeconds / DT; i++) {
     if (s.mode === 'stretch') {
       if (!s.held && !s.fired) press(s);
-      // Let go once the vines have thrown the monkey (both are slack again) and the throw would reach a vine ahead.
-      // Otherwise hold on: the bounce dies down and the monkey is left hanging from the vine further on.
-      // A catapult holds the monkey until it lets go. A player bound for the storey above lets go at the top of
-      // the draw, which is the throw the road is planned for and comes round with every rock. One that keeps to
-      // the first storey lets go as soon as a throw would reach a vine there, and after a few rocks whatever
-      // the throw. Once let go of, the catapult throws by itself.
-      const thrown = s.cocked
-        ? (high ? slingReady(s) : reachesNext(s, false)) || s.stretchT > WAIT_COCKED
-        : !s.fired && s.vel.y < -0.5 && s.pair.every((e) => e.ext === 0) && reachesNext(s, high);
+      // A catapult or a springy vine holds the monkey until it lets go, and then throws by itself.
+      // A catapult: a player bound for the storey above lets go at the top of its draw, which is the throw the road
+      // is planned for and comes round with every rock; one that keeps to the first storey lets go as soon as a
+      // throw would reach a vine there. A springy vine: at the top of a bounce whose throw would reach a vine
+      // ahead. After a few rocks any player lets go, whatever the throw.
+      const go = s.sling ? (high ? drawReady(s) : reachesNext(s, false)) : drawReady(s) && reachesNext(s, high);
+      const thrown = s.cocked && (go || s.stretchT > WAIT_COCKED);
       if (s.cocked && !thrown) readyAt = -1;
       if (thrown && readyAt < 0) {
         readyAt = s.t;
@@ -152,7 +149,6 @@ export function runBot({ grab = 'early', patient = false, high = true, rise = gr
       if (e.type === 'fling') log.flings.push({ sling: e.sling, vin: stretchIn, vout: { x: e.vx, y: e.vy }, y: stretchY, top: e.y, peak: e.y, open: true });
       if (e.type === 'fly' && e.up) log.upFlies++;
       if (e.type === 'slip') log.slips++;
-      if (e.type === 'settle') log.drops++; // held on until the bounce died
       if (e.type === 'cool') log.cools++;
       if (e.type === 'snap') log.snaps++;
       if (e.type === 'catch') snapped = false;
@@ -212,7 +208,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const patient of [false, true]) {
         let finished = 0;
         let stuck = 0;
-        const sum = { grabs: 0, dist: 0, time: 0, high: 0, ups: 0, roads: 0, stretches: 0, drops: 0, slips: 0, score: 0 };
+        const sum = { grabs: 0, dist: 0, time: 0, high: 0, ups: 0, roads: 0, stretches: 0, slips: 0, score: 0 };
         const causes = {};
         for (let seed = 1; seed <= runs; seed++) {
           const b = runBot({ grab, patient, vines: 120, seed, maxSeconds: 900, ...opts });
@@ -226,7 +222,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
           sum.ups += b.ups;
           sum.roads += b.roads;
           sum.stretches += b.stretches;
-          sum.drops += b.drops;
           sum.slips += b.slips;
           sum.score += b.score;
           if (opts.high !== false) flings.push(...b.flings);
@@ -238,7 +233,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
             `${pad((sum.grabs / runs).toFixed(0), 3)} grabs on average, ${pad((sum.dist / sum.time).toFixed(1), 4)} BL/s, score ${pad((sum.score / runs).toFixed(0), 5)}, ` +
             `above the canopy ${pad(((100 * sum.high) / sum.time).toFixed(0), 2)}% of the time, ${(sum.roads / runs).toFixed(1)} high roads and ${(sum.ups / runs).toFixed(1)} grabs upstairs a run` +
             (sum.slips ? `, slipped ${sum.slips}` : '') +
-            (sum.drops ? `, came to rest ${sum.drops}` : '') +
             (runs - finished - stuck ? ` (${Object.entries(causes).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''),
         );
       }

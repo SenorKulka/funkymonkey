@@ -2,7 +2,7 @@
 
 Decisions made while building the prototype, each with its reason. This file describes the game as built. `docs/BRIEF.md` is the brief for the next round of work; the original design brief, now superseded, is `docs/archive/BRIEF-2026-11-25-first-build.md`. Every number here is on a slider behind the gear button, so "starting value" means just that.
 
-There have been nine passes:
+There have been ten passes:
 
 1. **2026-11-25/26, first build.** Portrait, one kind of vine, a timed four-limb catch, score by distance.
 2. **2026-11-26, second pass,** after the owner played the first build. Landscape, varied vines, coloured vines, a flow speed-up. The owner's verdict: Benji Bananas is far more fun.
@@ -13,11 +13,12 @@ There have been nine passes:
 7. **2026-11-26, seventh pass,** at the owner's request: a monkey with arms and legs that works the swing with its body, and a prettier jungle (the last part of section 6). Only the drawing changed: no rule, no number.
 
 8. **2026-12-03, eighth pass,** after the owner played the game against Benji Bananas. The owner's verdict: that game's vines "give more option to swing, because they start already moved to the left", it is "more vertically built with more variety on the vines", and here "grabbing in between doesn't help anything" and is "almost impossible to do". So: vines tied back towards the monkey (section 4), a catapult in place of the two-vine stretch (section 2b), a storey above with high roads and lianas (section 4b), and springy vines. The owner played it and had it merged on 2026-12-04.
-9. **2026-12-04, ninth pass,** on the owner's two remarks after playing the eighth: "the catapult requires a lot of reflex, it would be nice if it allowed a moment to gather yourself, and then find the right timing", and "water just starts raising all of the sudden. Some sound cue would help to understand it's about to happen". So: a catapult that holds the monkey until it lets go (section 2b), and a river that counts the swings out loud (section 3b). This file describes the game after it. It is on the branch `agent/catapult-draw-river-warning`, not on `main`, until the owner has played it.
+9. **2026-12-04, ninth pass,** on the owner's two remarks after playing the eighth: "the catapult requires a lot of reflex, it would be nice if it allowed a moment to gather yourself, and then find the right timing", and "water just starts raising all of the sudden. Some sound cue would help to understand it's about to happen". So: a catapult that holds the monkey until it lets go (section 2b), and a river that counts the swings out loud (section 3b). The owner played it ("it's better") and had it merged on 2026-12-04.
+10. **2026-12-04, tenth pass,** on the owner's next remark: "one more, similar issue with the wavy vine - impossible to take advantage of". So: a springy vine that holds the monkey, bounces it higher each time, and throws it on (section 2b). This file describes the game after it. It is on the branch `agent/springy-vine-holds`, not on `main`, until the owner has played it.
 
-No person has played the ninth pass yet. The rules were checked with scripted players (`npm run bot`, see section 8) and by driving the page in a headless browser.
+No person has played the tenth pass yet. The rules were checked with scripted players (`npm run bot`, see section 8) and by driving the page in a headless browser.
 
-The first eight passes are on `main`.
+The first nine passes are on `main`.
 
 ## Why the core was rebuilt
 
@@ -81,18 +82,23 @@ The scripted player that holds early and lets go as soon as it can keeps 91% of 
 
 ### The springy vine
 
-- **What it is.** A pale blue-green coil that hangs straight. A grab takes it with hands and feet, the feet 0.8 BL below the hands, and it is a spring while held: unstretched at the grab, so it gives back what it is brought.
-- **What it is for.** A monkey that falls onto one is thrown back up with the speed it brought (the test holds its energy to within 2%). A monkey flying flat is slowed: (12, 1) BL/s comes out as (2.3, −7.3).
-- **So it is never on the way a monkey has to go.** It is hung only as an extra vine in a wide gap (30% of extras, `bungeeRate`, from the eighth vine on). On the main line it cost the scripted players a sixth of their pace.
-- Tied back, it throws in directions nobody could predict (measured: sometimes backwards). So it always hangs straight.
+- **What it was** (eighth pass): a coil that hung straight and was a spring while held. A monkey that fell onto it was thrown back up, if it let go in the instant the vine went slack; a monkey flying flat was slowed. The owner found it "impossible to take advantage of".
+- **What it is now** (tenth pass): the catapult's little sister. A pale blue-green coil, tied back 36 to 44°, hung as an extra vine in a wide gap (half of the extras, `bungeeRate`, from the eighth vine on): never on the way a monkey has to go.
+  - **It holds the monkey until the monkey lets go.** Taken anywhere along it, with the thumb down, it takes up the speed brought and draws the monkey in to hang near its end.
+  - **There the monkey bounces, and each bounce draws the vine further:** 60% of its full stretch, then 80%, then all of it, one bounce every 1.2 s (`bungeeRock`). The top of each bounce rings, a note higher each time, for about a third of a second.
+  - **Letting go throws the monkey the way the vine leans,** forward and up, and it flies by itself. On the first ring: a hop of about 3.5 BL at 10 BL/s. On the second: 6.6 BL. On the third: about 11 BL at 16 BL/s (`bungeePower`, 17 BL/s). So waiting buys distance, and the river is counting: its first knock comes before the second ring.
+  - **Fireflies lie along the highest throw,** four of them, so the vine shows what it is worth.
+  - **Afterwards** it hangs straight and is an ordinary vine.
+- **Where it may hang.** Only its end needs room between its neighbours (1.6 BL each side), like a liana's: the rest of it reaches over the vines beyond. It is promised that the vine before can get to it. It is not left by swinging, so nothing is promised about leaving it but the throw.
+- **It is the catapult's rule with one vine:** the same holding, the same ring, the same single let-go, the same clock. A player who has learnt one has learnt the other. What differs is what waiting buys: the catapult's throw is the same at every ring, the springy vine's grows.
 
-### What both share (kept from the sixth pass)
+### What both share
 
-- **Two springy ropes and a seat.** Each limb takes hold where the vine is. From then on the grips ride with the body, and each vine is a spring from where it hangs to its grip. Slack, it does nothing. Gravity is the swing's.
-- **How springy** (`stretchPeriod`, 0.4 s). A springy vine held twice pulls as one vine: each hold has half its spring.
-- **On a springy vine the first throw is free; holding on after it is not** (`stretchDrag`, 2 per s), so a monkey that never lets go comes to rest in about 3 s. Then its feet let go and it hangs from the vine, with no new grab scored.
-- **The river's clock** counts one swing for every swing period the monkey stays stretched. With the drag at 0 a stretch never ends, and the river floods and takes the monkey (tested).
-- A stretch scores, and counts against the river, as a grab of the vine further on. A vine stretches no more than 2.5 BL.
+- **Two holds and a seat.** The lead hand and the last foot each take hold: on a catapult one vine each, on a springy vine both on the one. The monkey hangs at one place, wherever it took hold. Each hold is a spring from where its vine hangs to its grip (`stretchPeriod`, 0.4 s; a springy vine held twice pulls as one vine), and does nothing until the monkey lets go.
+- **The throw** runs on those springs with the swing's gravity until they are slack, 0.6 s at most, and adds the push (`flingPush`, 1.5 BL/s). What it gives depends only on how far the hold was drawn.
+- **The river's clock** counts one swing for every swing period (1.7 s) the monkey is held, warns and floods: a monkey that never lets go is taken (tested for both).
+- A hold scores, and counts against the river, as a grab of the vine (of a catapult, the further one).
+- **Gone with the tenth pass:** the free bounce on a vine held as a spring, the drag that brought it to rest (`stretchDrag`), and the monkey left hanging when it had. Nothing uses them now.
 
 ## 3. Failure by degrees
 
@@ -221,9 +227,9 @@ Why colours and not power-ups: anything that changes the swing would have to be 
 
 - **A vine that is tied back** hangs at its lean, with a thin pale thread from its end up into the leaves. A grab snaps the thread with a few sparks and a tick.
 - **A catapult** is golden: two vines down to a knot that quivers, and a thread from the knot to the river. While it holds the monkey the thread is still there; letting go snaps it, says CATAPULT! and shakes the screen a little.
-- **A springy vine** is a pale blue-green coil.
+- **A springy vine** is a pale blue-green coil, tied back like the others. Held, it warms with each bounce like a catapult's vines; its ring climbs a note a bounce; letting go says "boing!".
 - **Held with hands and feet,** both vines run taut to the limbs and change colour with how hard they pull, from green through yellow to hot orange. The dotted line shows the flight the monkey would take if it let go now: dim while the vines still pull, bright once they throw it.
-- **It explains itself** until a catapult has thrown the player a few times: a line under the knot ("catapult: fly in holding"), then "hold… wait for the ring", then LET GO! at the top of the draw. The title screen says "hold on, let go when it rings".
+- **It explains itself** until a catapult has thrown the player a few times: a line under the knot ("catapult: fly in holding"), then "hold… wait for the ring", then LET GO! at the top of the draw. A springy vine says the same its first few times. The title screen says "a golden pair or a pale coil holds you: let go when it rings".
 - **A slip** off a vine upstairs says "slipped!".
 - In the page at 844×390, a scripted player ran 70 s with no errors. The monkey was off the screen for 2 frames of 2,650, as a catapult threw it.
 
@@ -271,7 +277,7 @@ The owner asked for arms in place of the four coloured dots, for a monkey that p
 
 A run ends by finishing 120 vines, by a fall (`fell`, `fell from above`, `snap` or `swept`), or it is **stuck**: a minute on one vine. Stuck must never happen.
 
-**On a springy vine, every player** lets go once the vine is slack and the throw would reach a vine ahead. If none would, it holds on until the bounce has died and it is left hanging. **Held in a catapult,** a player lets go at the top of the draw (the sloppy one up to 0.2 s after it rings). One that stays down lets go as soon as a throw would reach a first-storey vine. Any player lets go after 4 s whatever the throw.
+**Held in a catapult,** a player lets go at the top of the draw (the sloppy one up to 0.2 s after it rings). One that stays down lets go as soon as a throw would reach a first-storey vine. **On a springy vine,** a player lets go at the top of a bounce whose throw would reach a vine ahead. Any player lets go after 4 s whatever the throw.
 
 **Two habits changed in the eighth pass,** and the numbers before it are not comparable:
 
@@ -292,10 +298,17 @@ A run ends by finishing 120 vines, by a fall (`fell`, `fell from above`, `snap` 
 - **Tied-back vines help every player,** and most the ones who are late or low.
 - **The catapult that holds the monkey is kinder to every player than the one that had to be caught.** The late-reacting player starts 5 high roads a run where it started 3, and loses a sixth of its run to the storey above (57 grabs down to 48) where it lost a quarter. The early and late players spend more of the run upstairs and are faster, and lose a few more runs for it (37 and 36 of 40 finished, against 39): falls from above.
 - The early player takes about 14 high roads a run and makes a third of its grabs upstairs. Keeping to the first storey it finishes 37 of 40 at 9.8 BL/s.
-- Catapults: out at 21.2 BL/s, 56° up, rising 6.4 BL. Springy vines: in at 12.4, out at 12.5, rising 1.1 BL.
+- Catapults: out at 21.2 BL/s, 56° up, rising 6.4 BL.
+- **The tenth pass changes the players' numbers very little** (early 10.7 BL/s and 38 of 40 finished, late 10.8 and 37, the sloppy player 50 grabs at 8.6 BL/s), with or without springy vines. The scripted players mostly take the first ring, a hop: 425 throws left at 10.3 BL/s on average. What the vine is worth to a person who waits for the third ring, no scripted player says.
 - **Fireflies,** measured in the eighth pass with no catapults and nothing upstairs: the early player takes 50% of those it passes (57% of the fast line), the late player 61%, the patient one 77%. With everything on, a player flies over much of the first storey and takes about 30 upstairs in 60 vines.
 
 ## Open questions for the next playtest
+
+From the tenth pass:
+
+- **Can you take advantage of the springy vine now?** Look for: do you wait for the second or third ring, and is the throw worth the wait.
+- **Is it too like the catapult,** or is the likeness what makes it easy to learn?
+- **Do you see it in time to choose it?** It hangs only in wide gaps: about one in 140 BL.
 
 From the ninth pass:
 
