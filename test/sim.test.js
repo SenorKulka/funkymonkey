@@ -548,10 +548,11 @@ test('the jungle varies its vines, heights and gaps, and never asks for a gap a 
   assert.ok(lianaCount >= 2, `${lianaCount} lianas`);
   // With the sliders for them at nothing, there are no catapults and nothing hangs upstairs. A catapult too weak
   // to throw a monkey through the canopy starts no road, so it is not hung either.
-  for (const off of [{ slingEvery: 0, roadLen: 0 }, { slingPower: 8 }]) {
+  // (Roads turned off by themselves take the catapults with them: a catapult always starts a road.)
+  for (const off of [{ slingEvery: 0, roadLen: 0 }, { roadLen: 0 }, { slingPower: 8 }]) {
     const plain = started(11, { ...defaultParams(), ...off });
     walkTo(plain, (v) => v.x > 600);
-    assert.ok(plain.vines.every((v) => v.kind !== 'sling') && plain.vines.every((v) => !v.up || off.slingPower));
+    assert.ok(plain.vines.every((v) => v.kind !== 'sling') && plain.vines.every((v) => !v.up || off.slingPower), JSON.stringify(off));
   }
   // A player who simply holds and goes gets through every jungle tried.
   for (const seed of [1, 2, 3, 4, 5]) assert.equal(runBot({ grab: 'early', vines: 60, seed }).dead, false, `jungle ${seed}`);
